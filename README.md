@@ -125,6 +125,7 @@ All three are in `.gitignore`.
 | `wikipedia` | English Wikipedia article count at a set time | MediaWiki siteinfo statistics; growth rate from its own readings, sent only once they span 12 hours |
 | `releases` | Go, Node.js, Kubernetes and Bun release deadlines | The project's release record; Kubernetes' published patch schedule; else the gaps between recent releases in the line |
 | `statcan-lfs` | Canada's monthly unemployment rate (Labour Force Survey) against a threshold | Statistics Canada WDS, table 14-10-0287 (vector 2062815); the published value once out, else the last 10 years of month-to-month changes applied to the latest month |
+| `f1-standings` | Formula 1 head-to-head in the drivers' or constructors' standings | Jolpica F1 API (Ergast results database): current points and wins, then each remaining race replayed as one of the last 12 rounds |
 
 ## Layout
 
