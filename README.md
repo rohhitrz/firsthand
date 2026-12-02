@@ -67,6 +67,7 @@ Delphi's terms are accepted by the account owner, once, on Delphi. Firsthand nev
 | `nws-temp` | Central Park daily minimum / maximum temperature (NWS CLI) | api.weather.gov gridded forecast, hourly temperatures over the CLI's local-standard-time day |
 | `pegelonline` | German waterway gauges, e.g. the Rhine at Kaub | PEGELONLINE (WSV) readings; the station's water-level forecast series when published, else a fading 72-hour trend |
 | `nwps` | US river gauges, e.g. the Ohio at Cairo (CIRI2) | NWS National Water Prediction Service stage forecast (api.water.noaa.gov) |
+| `releases` | Go, Node.js, Kubernetes and Bun release deadlines | The project's release record; Kubernetes' published patch schedule; else the gaps between recent releases in the line |
 
 ## Layout
 
