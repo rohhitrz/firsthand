@@ -1,0 +1,102 @@
+import { fetchJson } from "./http.ts";
+
+export interface Market {
+  address: string;
+  question: string;
+  delphiUrl?: string;
+  category: string;
+  marketTier?: string;
+  status: string;
+  odds: { yes: number; no: number };
+  closesAt: string;
+  evidenceCutoffAt: string;
+  evidenceOpen: boolean;
+  pots?: { judgement: string; settlement: string };
+  potsRemaining?: { judgement: string; settlement: string };
+  listedAt?: string;
+  resolutionCriteria: string;
+  dataSources: string[];
+  settled: unknown;
+}
+
+export async function fetchMarkets(url: string): Promise<Market[]> {
+  const data = await fetchJson<unknown>(url);
+  const list = Array.isArray(data) ? data : (data as { markets?: unknown[] }).markets;
+  if (!Array.isArray(list)) throw new Error("markets.json is not a list");
+  return list.filter(isMarket);
+}
+
+function isMarket(m: unknown): m is Market {
+  const x = m as Market;
+  return (
+    !!x &&
+    typeof x.address === "string" &&
+    /^0x[0-9a-fA-F]{40}$/.test(x.address) &&
+    typeof x.question === "string" &&
+    typeof x.odds?.yes === "number" &&
+    typeof x.evidenceCutoffAt === "string"
+  );
+}
+
+export interface TriageOptions {
+  now?: Date;
+  minOdds?: number;
+  maxOdds?: number;
+}
+
+export type TriageReason = "evidence_closed" | "past_cutoff" | "odds_out_of_band" | null;
+
+/** Why a market is not worth researching now, or null if it is. */
+export function triageReason(m: Market, opts: TriageOptions = {}): TriageReason {
+  const now = opts.now ?? new Date();
+  if (!m.evidenceOpen || m.status !== "open") return "evidence_closed";
+  if (now.getTime() >= Date.parse(m.evidenceCutoffAt)) return "past_cutoff";
+  const lo = opts.minOdds ?? 0.15;
+  const hi = opts.maxOdds ?? 0.85;
+  if (m.odds.yes < lo || m.odds.yes > hi) return "odds_out_of_band";
+  return null;
+}
+
+export function byCutoff(a: Market, b: Market): number {
+  return Date.parse(a.evidenceCutoffAt) - Date.parse(b.evidenceCutoffAt);
+}
+
+// ---------- question parsing helpers shared by handlers ----------
+
+const MONTHS: Record<string, number> = {
+  jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11,
+};
+
+/** "Dec 7, 2026" or "December 7, 2026" -> { y, m (0-based), d }. */
+export function parseDateWords(s: string): { y: number; m: number; d: number } | null {
+  const r = /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})\b/i.exec(s);
+  if (!r) return null;
+  return { y: Number(r[3]), m: MONTHS[r[1].toLowerCase()], d: Number(r[2]) };
+}
+
+/** "12:00 UTC" -> minutes after midnight UTC. */
+export function parseUtcTime(s: string): number | null {
+  const r = /\b(\d{1,2}):(\d{2})\s*(UTC|GMT|Z)\b/i.exec(s);
+  if (!r) return null;
+  return Number(r[1]) * 60 + Number(r[2]);
+}
+
+/** Target instant from the question: date plus UTC time (default 12:00 UTC). */
+export function parseTargetInstant(question: string, defaultMinutes = 12 * 60): Date | null {
+  const d = parseDateWords(question);
+  if (!d) return null;
+  const mins = parseUtcTime(question) ?? defaultMinutes;
+  return new Date(Date.UTC(d.y, d.m, d.d, 0, mins));
+}
+
+export type Comparator = "gte" | "gt" | "lte" | "lt";
+
+/** Reads the comparison words that follow or precede a number in a question. */
+export function parseComparator(text: string): Comparator | null {
+  const t = text.toLowerCase();
+  if (/(or higher|or above|or more|at least|or greater|≥|>=)/.test(t)) return "gte";
+  if (/(or lower|or below|or less|at most|≤|<=)/.test(t)) return "lte";
+  if (/(strictly )?(below|under|less than|lower than)/.test(t)) return "lt";
+  if (/(above|over|more than|greater than|higher than|exceed)/.test(t)) return "gt";
+  return null;
+}

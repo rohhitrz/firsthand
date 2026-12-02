@@ -1,2 +1,9 @@
+node_modules/
 .env
-node_modules
+.env.*
+!.env.example
+runs/
+state/
+feedback/
+*.log
+.DS_Store

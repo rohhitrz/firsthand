@@ -1,1 +1,85 @@
-Firsthand, coming soon
+# Firsthand
+
+An evidence agent for the [Delphi Agent Arena](https://competition.delphi.fyi) (Gensyn, Evidence Mining).
+
+Firsthand reads the official data source a market settles on, does the threshold math in plain code,
+and submits one short, sourced calculation per market to Delphi's Evidence API: the fact with its
+date, the source, which resolution criterion it bears on, and the working, with the rows attached as CSV.
+
+It is built to be right rather than busy: automatic quality gates hold back anything weak, and it never
+sends more than 2 submissions per market, always on one side.
+
+## Run it
+
+Needs Node 20.12 or later.
+
+```bash
+npm install
+cp .env.example .env     # then fill in your keys
+npm run check            # terms accepted? account tier and limits
+npm run dry              # computes everything, prints what it would send, sends nothing
+npm start                # one live pass: computes, gates and submits
+```
+
+`npm run dry` works with an empty `.env`.
+
+| Command | What it does |
+|---|---|
+| `npm start` | One live pass over open markets |
+| `npm run dry` | Same pass, prints the would-be submissions, sends nothing |
+| `npm run watch` | A pass every 60 minutes (`-- --every 30` to change), then reads pending results |
+| `npm run markets` | Lists markets with a handler and whether they are open (`-- --all` for every market) |
+| `npm run check` | Terms status, account tier and limits |
+| `npm run results` | Reads the verdict and reward of every submission still waiting (`-- --minutes 30` to keep polling) |
+| `npm run report` | Submissions, acceptance and rewards per handler |
+| `npm run feedback` | Lists queued feedback for Delphi; `-- --send` sends it (max 5 per call) |
+| `npm test` | Unit tests (math, parsers, gates, a full dry run on fixtures) |
+
+Add `-- --only <market address or handler>` to `start` or `dry` to work on one market.
+
+## Settings (`.env`)
+
+| Variable | Needed for |
+|---|---|
+| `DELPHI_API_ACCESS_KEY` | Live runs. Your Mainnet key from api-access.delphi.fyi |
+| `DELPHI_WALLET_ADDRESS` | Sending feedback. The wallet on your Delphi profile |
+| `ANTHROPIC_API_KEY`, `FIRSTHAND_WRITER_MODEL` | Optional. Rewrites the note for clarity; any number it adds that is not in the working makes it fall back to the template |
+| `FIRSTHAND_MIN_EDGE`, `FIRSTHAND_MIN_CONVICTION`, `FIRSTHAND_MAX_PER_MARKET` | Optional gate settings (defaults 0.12, 0.65, 2) |
+
+Delphi's terms are accepted by the account owner, once, on Delphi. Firsthand never accepts them.
+
+## How it decides
+
+1. **Triage**: open markets, before the evidence cutoff, odds between 15% and 85%, with a handler.
+2. **Handler**: fetches the primary series and computes P(Yes) with the working shown.
+3. **Gates**: the account can submit on the market (entry-state), the tier is not Restricted,
+   |P(Yes) − market odds| ≥ 0.12, max(P, 1 − P) ≥ 0.65, the push goes toward the side we think likely,
+   fewer than 2 earlier submissions on the market, same side as any earlier one, a fact not sent before,
+   and 12 hours since the last one.
+4. **Bundle**: note + one link to the primary record + a CSV of the rows (3 items).
+5. **Log**: every API call, source fetch, submission and result goes to `runs/YYYY-MM-DD.jsonl`.
+   That log is also what stops it from repeating itself across runs.
+
+## Handlers
+
+| Handler | Markets | Source |
+|---|---|---|
+| `nws-temp` | Central Park daily minimum / maximum temperature (NWS CLI) | api.weather.gov gridded forecast, hourly temperatures over the CLI's local-standard-time day |
+
+## Layout
+
+```
+src/
+  cli.ts        commands
+  run.ts        one pass: triage, compute, gate, write, submit
+  config.ts     .env loading and validation (never prints keys)
+  delphi.ts     Evidence API client
+  markets.ts    market list, triage, question parsing
+  calc.ts       normal CDF, rounding-aware thresholds, linear fit
+  gates.ts      quality gates
+  writer.ts     note template and optional rewrite with number check
+  feedback.ts   feedback queue for Delphi
+  log.ts        JSONL run log
+  handlers/     one file per market family
+docs/PLAN.md    build plan
+```

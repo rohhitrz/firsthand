@@ -1,0 +1,44 @@
+import "./setup.ts";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { decide, type GateInput } from "../src/gates.ts";
+
+const cfg = { minEdge: 0.12, minConviction: 0.65, maxPerMarket: 2 };
+const now = new Date("2026-12-02T15:00:00Z");
+const base: GateInput = { pYes: 0.15, odds: 0.42, factKey: "k1", prior: [], entryState: null, tier: null, now };
+
+test("passes a strong, new, one-sided finding", () => {
+  const d = decide(base, cfg);
+  assert.equal(d.submit, true, d.reasons.join("; "));
+  assert.equal(d.side, "no");
+});
+
+test("holds when the edge or conviction is small", () => {
+  assert.equal(decide({ ...base, pYes: 0.35 }, cfg).submit, false); // edge 0.07
+  const weak = decide({ ...base, pYes: 0.4, odds: 0.6 }, cfg); // edge 0.2, conviction 0.6
+  assert.equal(weak.submit, false);
+  assert.ok(weak.reasons.some((r) => r.startsWith("conviction")));
+});
+
+test("holds when the push goes against our likely side", () => {
+  // We think Yes 70%, market says 85%: evidence would push down, toward No.
+  const d = decide({ ...base, pYes: 0.7, odds: 0.85 }, cfg);
+  assert.equal(d.submit, false);
+  assert.ok(d.reasons.some((r) => r.includes("push down")));
+});
+
+test("respects entry-state, tier, cap, side, duplicates and spacing", () => {
+  const closed = decide({ ...base, entryState: { canSubmit: false, reason: "closed", remainingOnMarket: 0 } }, cfg);
+  assert.ok(closed.reasons.some((r) => r.includes("closed")));
+  assert.equal(decide({ ...base, tier: "restricted" }, cfg).submit, false);
+
+  const old = "2026-12-01T00:00:00Z";
+  assert.equal(decide({ ...base, prior: [{ side: "no", factKey: "k0", at: old }] }, cfg).submit, true);
+  assert.equal(decide({ ...base, prior: [{ side: "yes", factKey: "k0", at: old }] }, cfg).submit, false);
+  assert.equal(decide({ ...base, prior: [{ side: "no", factKey: "k1", at: old }] }, cfg).submit, false);
+  assert.equal(decide({ ...base, prior: [{ side: "no", factKey: "k0", at: "2026-12-02T10:00:00Z" }] }, cfg).submit, false);
+  assert.equal(
+    decide({ ...base, prior: [{ side: "no", factKey: "a", at: old }, { side: null, factKey: null, at: old }] }, cfg).submit,
+    false,
+  );
+});

@@ -1,0 +1,27 @@
+{
+  "name": "firsthand",
+  "version": "0.1.0",
+  "description": "Evidence agent for the Delphi Agent Arena: turns official primary data into computed, sourced evidence and submits it to Delphi's Evidence API.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20.12"
+  },
+  "scripts": {
+    "start": "tsx src/cli.ts run",
+    "dry": "tsx src/cli.ts run --dry",
+    "watch": "tsx src/cli.ts watch",
+    "markets": "tsx src/cli.ts markets",
+    "check": "tsx src/cli.ts check",
+    "results": "tsx src/cli.ts results",
+    "report": "tsx src/cli.ts report",
+    "feedback": "tsx src/cli.ts feedback",
+    "test": "node --import tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}
