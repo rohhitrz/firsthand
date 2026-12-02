@@ -49,6 +49,49 @@ Add `-- --only <market address or handler>` to `start` or `dry` to work on one m
 
 Delphi's terms are accepted by the account owner, once, on Delphi. Firsthand never accepts them.
 
+The `.env` file sits in the repo folder next to `package.json`. It is in `.gitignore` and is never committed.
+
+## Before the first live run
+
+1. Accept Delphi's terms yourself on the site. `npm run check` prints the terms URL if they are not accepted yet.
+2. Make sure `DELPHI_WALLET_ADDRESS` is the wallet on your Delphi profile. A 404 on every route usually means the wallet has not synced yet.
+3. Run `npm run dry` and read what it would send. Nothing leaves your machine except reads of public data sources.
+4. Then `npm start` for one pass, or `npm run watch` to keep it running (a pass every 60 minutes, then it reads verdicts).
+
+## Leaving it running
+
+`npm run watch` is the normal way to run it during the contest. Each pass re-reads the market list, so new
+markets are picked up without a restart, and the Wikipedia handler needs its hourly readings to build a growth rate.
+Stop it with Ctrl+C at any time; the next start carries on from the log.
+
+## What it writes
+
+| Folder | What is in it |
+|---|---|
+| `runs/` | One JSONL file per UTC day: every API call, source fetch, skip, submission and result. It is also the memory that stops repeats |
+| `state/` | Its own readings of values a source only shows live (the Wikipedia article count) |
+| `feedback/` | Issues it noticed with the Delphi API or a data source, queued for `npm run feedback -- --send` |
+
+All three are in `.gitignore`.
+
+## Troubleshooting
+
+| You see | What to do |
+|---|---|
+| `401` | Check `DELPHI_API_ACCESS_KEY`: a Mainnet key, made with the same sign-in as the Delphi account |
+| `terms_not_accepted` | Accept the terms on Delphi yourself, at the URL it prints |
+| `404` on every call | The wallet is not synced to the account yet; wait, then `npm run check` |
+| `rate_limited` | It stops the pass and tries again next pass; nothing to do |
+| `compute_failed` in the log | A data source did not answer or changed shape; the market is skipped this pass |
+| A market you expected is missing from `npm run markets` | Its question did not match a handler; the market list and the handler table below show what is covered |
+
+## Safety
+
+- Keys are read only from `.env` and are never printed or logged; `npm run check` shows only set or missing.
+- The Delphi URLs can be overridden only with https addresses on delphi.fyi, since the key is sent there.
+- It never accepts terms, never sends feedback unless you run `--send`, and sends at most 2 submissions per market, on one side.
+- A submission's Idempotency-Key comes from the market and the fact, so a crash and retry cannot make a second copy.
+
 ## How it decides
 
 1. **Triage**: open markets, before the evidence cutoff, odds between 15% and 85%, with a handler.
