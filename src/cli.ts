@@ -5,6 +5,7 @@ import { findHandler } from "./handlers/index.ts";
 import { sleep } from "./http.ts";
 import { latestResults, liveSubmissions, log, readLog } from "./log.ts";
 import { byCutoff, fetchMarkets, triageReason } from "./markets.ts";
+import { noteSeenMarkets } from "./state.ts";
 import { runOnce } from "./run.ts";
 
 const args = process.argv.slice(2);
@@ -46,13 +47,20 @@ async function main(): Promise<void> {
     case "markets": {
       const now = new Date();
       const markets = (await fetchMarkets(cfg.marketsUrl)).sort(byCutoff);
+      const fresh = noteSeenMarkets(markets.map((m) => m.address));
+      const newUnhandled: string[] = [];
       for (const m of markets) {
         const h = findHandler(m);
         const why = triageReason(m, { now }) ?? "ok";
+        const isNew = fresh?.has(m.address) ?? false;
+        if (isNew && !h && (why === "ok" || why === "odds_out_of_band")) newUnhandled.push(`  ${m.evidenceCutoffAt}  ${m.question}`);
         if (!h && !flag("all")) continue;
-        console.log(`${h ? h.handler.name.padEnd(12) : "-".padEnd(12)} ${why.padEnd(17)} ${(m.odds.yes * 100).toFixed(0).padStart(3)}%  cutoff ${m.evidenceCutoffAt}  ${m.question}`);
+        console.log(`${isNew ? "NEW " : "    "}${h ? h.handler.name.padEnd(12) : "-".padEnd(12)} ${why.padEnd(17)} ${(m.odds.yes * 100).toFixed(0).padStart(3)}%  cutoff ${m.evidenceCutoffAt}  ${m.question}`);
       }
       if (!flag("all")) console.log(`\n(${markets.length} markets in total; --all lists every one)`);
+      if (fresh === null) console.log("First listing recorded; new markets are flagged from the next one on.");
+      else if (newUnhandled.length) console.log(`\n${newUnhandled.length} new open market(s) with no handler since the last listing:\n${newUnhandled.join("\n")}`);
+      else console.log("No new open markets without a handler since the last listing.");
       return;
     }
 

@@ -227,3 +227,16 @@ test("SIDRA parse, fit and end to end", async () => {
     Response.json(sidra(String(input).includes("/t/7060/") ? ipca : ipca15.slice(0, -1)))) as typeof fetch;
   await assert.rejects(ibgeIpca.run(ipcaQ, matchIpca(ipcaQ)!, new Date()), /not out yet/);
 });
+
+// ---------- new-market tracking ----------
+
+import { noteSeenMarkets } from "../src/state.ts";
+
+test("noteSeenMarkets flags only markets not seen before", () => {
+  const a = "0x" + "a".repeat(40), b = "0x" + "b".repeat(40);
+  noteSeenMarkets([]); // whatever an earlier test left, start from a known file
+  const first = noteSeenMarkets([a]);
+  assert.ok(first && first.has(a));
+  assert.equal(noteSeenMarkets([a])?.size, 0);
+  assert.deepEqual([...(noteSeenMarkets([a.toUpperCase().replace("0X", "0x"), b]) ?? [])], [b]);
+});

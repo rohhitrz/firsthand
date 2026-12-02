@@ -28,7 +28,7 @@ npm start                # one live pass: computes, gates and submits
 | `npm start` | One live pass over open markets |
 | `npm run dry` | Same pass, prints the would-be submissions, sends nothing |
 | `npm run watch` | A pass every 60 minutes (`-- --every 30` to change), then reads pending results |
-| `npm run markets` | Lists markets with a handler and whether they are open (`-- --all` for every market) |
+| `npm run markets` | Lists markets with a handler and whether they are open (`-- --all` for every market); marks markets new since the last listing and lists new open ones with no handler |
 | `npm run check` | Terms status, account tier and limits |
 | `npm run results` | Reads the verdict and reward of every submission still waiting (`-- --minutes 30` to keep polling) |
 | `npm run report` | Submissions, acceptance and rewards per handler |
@@ -61,7 +61,7 @@ The `.env` file sits in the repo folder next to `package.json`. It is in `.gitig
 ## Leaving it running
 
 `npm run watch` is the normal way to run it during the contest. Each pass re-reads the market list, so new
-markets are picked up without a restart, and the Wikipedia handler needs its hourly readings to build a growth rate.
+markets are picked up without a restart (a new open market with no handler is printed once, so you know to ask for one), and the Wikipedia handler needs its hourly readings to build a growth rate.
 Stop it with Ctrl+C at any time; the next start carries on from the log.
 
 ## What it writes
@@ -69,7 +69,7 @@ Stop it with Ctrl+C at any time; the next start carries on from the log.
 | Folder | What is in it |
 |---|---|
 | `runs/` | One JSONL file per UTC day: every API call, source fetch, skip, submission and result. It is also the memory that stops repeats |
-| `state/` | Its own readings of values a source only shows live (the Wikipedia article count) |
+| `state/` | Its own readings of values a source only shows live (the Wikipedia article count), and the market addresses it has already seen |
 | `feedback/` | Issues it noticed with the Delphi API or a data source, queued for `npm run feedback -- --send` |
 
 All three are in `.gitignore`.

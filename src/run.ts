@@ -7,6 +7,7 @@ import { NotYet } from "./handlers/types.ts";
 import { HttpError } from "./http.ts";
 import { latestResults, liveSubmissions, log, readLog } from "./log.ts";
 import { byCutoff, fetchMarkets, triageReason, type Market } from "./markets.ts";
+import { noteSeenMarkets } from "./state.ts";
 import { writeNote } from "./writer.ts";
 
 export interface RunOptions {
@@ -78,6 +79,13 @@ export async function runOnce(cfg: Config, opts: RunOptions): Promise<RunResult>
     candidates.push({ m, handler: h });
   }
   say(`${markets.length} markets, ${candidates.length} open with a handler.${opts.dry ? " Dry run: nothing is sent." : ""}`);
+  const fresh = noteSeenMarkets(markets.map((m) => m.address));
+  for (const m of markets) {
+    const why = triageReason(m, { now });
+    if (!fresh?.has(m.address) || findHandler(m) || why === "evidence_closed" || why === "past_cutoff") continue;
+    say(`New market with no handler: ${m.question} (cutoff ${m.evidenceCutoffAt})`);
+    log({ type: "note", message: `new market without a handler: ${m.address} ${m.question}` });
+  }
 
   const events = readLog();
   for (const { m, handler } of candidates) {
