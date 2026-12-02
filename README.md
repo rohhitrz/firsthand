@@ -69,8 +69,11 @@ Delphi's terms are accepted by the account owner, once, on Delphi. Firsthand nev
 | Handler | Markets | Source |
 |---|---|---|
 | `nws-temp` | Central Park daily minimum / maximum temperature (NWS CLI) | api.weather.gov gridded forecast, hourly temperatures over the CLI's local-standard-time day |
+| `openmeteo` | Airport temperature at a set hour on the METAR, e.g. Warsaw Chopin (EPWA) | Open-Meteo: ECMWF, ICON-EU and GFS at the airport; whole-°C rounding |
 | `pegelonline` | German waterway gauges, e.g. the Rhine at Kaub | PEGELONLINE (WSV) readings; the station's water-level forecast series when published, else a fading 72-hour trend |
 | `nwps` | US river gauges, e.g. the Ohio at Cairo (CIRI2) | NWS National Water Prediction Service stage forecast (api.water.noaa.gov); one reading when a time is stated, else the day's highest or lowest over the gauge's local standard day |
+| `swpc-kp` | Geomagnetic storm (planetary Kp) over a range of days | NOAA SWPC Kp series (observed and 3-day forecast), then the 27-day outlook |
+| `wikipedia` | English Wikipedia article count at a set time | MediaWiki siteinfo statistics; growth rate from its own readings, sent only once they span 12 hours |
 | `releases` | Go, Node.js, Kubernetes and Bun release deadlines | The project's release record; Kubernetes' published patch schedule; else the gaps between recent releases in the line |
 
 ## Layout
@@ -87,6 +90,7 @@ src/
   writer.ts     note template and optional rewrite with number check
   feedback.ts   feedback queue for Delphi
   log.ts        JSONL run log
+  state.ts      its own readings of values a source only shows live (state/observations.jsonl)
   handlers/     one file per market family
 docs/PLAN.md    build plan
 ```

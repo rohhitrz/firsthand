@@ -1,0 +1,40 @@
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+/**
+ * Our own readings of a value over time (e.g. the Wikipedia article count), kept because the
+ * source only publishes the current value. One JSON line per reading in state/observations.jsonl.
+ */
+
+export const stateDir = (): string => process.env.FIRSTHAND_STATE_DIR ?? "state";
+const FILE = () => join(stateDir(), "observations.jsonl");
+
+export interface Observation {
+  series: string;
+  t: string; // ISO time of the reading
+  v: number;
+}
+
+export function readObservations(series: string): Observation[] {
+  if (!existsSync(FILE())) return [];
+  const out: Observation[] = [];
+  for (const line of readFileSync(FILE(), "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const o = JSON.parse(line) as Observation;
+      if (o.series === series && typeof o.v === "number" && !Number.isNaN(Date.parse(o.t))) out.push(o);
+    } catch {
+      // a half-written line; skip it
+    }
+  }
+  return out.sort((a, b) => Date.parse(a.t) - Date.parse(b.t));
+}
+
+/** Records a reading unless the last one for this series is under `minMinutes` old. */
+export function recordObservation(o: Observation, minMinutes = 30): boolean {
+  const last = readObservations(o.series).at(-1);
+  if (last && Date.parse(o.t) - Date.parse(last.t) < minMinutes * 60_000) return false;
+  if (!existsSync(stateDir())) mkdirSync(stateDir(), { recursive: true });
+  appendFileSync(FILE(), JSON.stringify(o) + "\n");
+  return true;
+}

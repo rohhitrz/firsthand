@@ -6,3 +6,4 @@ import { join } from "node:path";
 const dir = mkdtempSync(join(tmpdir(), "firsthand-test-"));
 process.env.FIRSTHAND_RUNS_DIR = join(dir, "runs");
 process.env.FIRSTHAND_FEEDBACK_DIR = join(dir, "feedback");
+process.env.FIRSTHAND_STATE_DIR = join(dir, "state");
