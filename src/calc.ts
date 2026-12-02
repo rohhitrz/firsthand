@@ -92,7 +92,37 @@ export function horizonSd(base: number, perDay: number, leadDays: number, min = 
   return Math.max(min, base + perDay * Math.max(0, leadDays));
 }
 
-export const cToF = (c: number): number => (c * 9) / 5 + 32;
+export interface Point {
+  t: Date;
+  v: number;
+}
+
+/** Linear interpolation of a time series at `at`; null outside its range. */
+export function valueAt(series: Point[], at: Date): number | null {
+  const x = at.getTime();
+  const s = [...series].sort((a, b) => a.t.getTime() - b.t.getTime());
+  for (let i = 0; i < s.length; i++) {
+    const ti = s[i].t.getTime();
+    if (ti === x) return s[i].v;
+    if (ti > x) {
+      if (i === 0) return null;
+      const a = s[i - 1];
+      const f = (x - a.t.getTime()) / (ti - a.t.getTime());
+      return a.v + f * (s[i].v - a.v);
+    }
+  }
+  return null;
+}
+
+/**
+ * Change expected from a trend that fades out: slope × τ × (1 − e^(−h/τ)).
+ * Rivers recede and rise in waves; carrying a straight line for days overshoots.
+ */
+export function dampedChange(slopePerHour: number, hoursAhead: number, tauHours: number): number {
+  return slopePerHour * tauHours * (1 - Math.exp(-Math.max(0, hoursAhead) / tauHours));
+}
+
+export const cToF =(c: number): number => (c * 9) / 5 + 32;
 export const fToC = (f: number): number => ((f - 32) * 5) / 9;
 
 export const clamp01 = (p: number): number => Math.min(0.99, Math.max(0.01, p));
