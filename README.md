@@ -124,6 +124,7 @@ All three are in `.gitignore`.
 | `swpc-kp` | Geomagnetic storm (planetary Kp) over a range of days | NOAA SWPC Kp series (observed and 3-day forecast), then the 27-day outlook |
 | `wikipedia` | English Wikipedia article count at a set time | MediaWiki siteinfo statistics; growth rate from its own readings, sent only once they span 12 hours |
 | `releases` | Go, Node.js, Kubernetes and Bun release deadlines | The project's release record; Kubernetes' published patch schedule; else the gaps between recent releases in the line |
+| `statcan-lfs` | Canada's monthly unemployment rate (Labour Force Survey) against a threshold | Statistics Canada WDS, table 14-10-0287 (vector 2062815); the published value once out, else the last 10 years of month-to-month changes applied to the latest month |
 
 ## Layout
 

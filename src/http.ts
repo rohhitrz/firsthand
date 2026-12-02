@@ -15,6 +15,9 @@ export class HttpError extends Error {
 interface GetOptions {
   headers?: Record<string, string>;
   timeoutMs?: number;
+  /** For the few read-only APIs that take their query as a POST body (e.g. Statistics Canada WDS). */
+  method?: "GET" | "POST";
+  body?: string;
 }
 
 /** GET a public source. One retry on network errors and 5xx. Logs status and latency. */
@@ -24,6 +27,8 @@ export async function fetchText(url: string, opts: GetOptions = {}): Promise<str
     const t0 = Date.now();
     try {
       const res = await fetch(url, {
+        method: opts.method ?? "GET",
+        body: opts.body,
         headers: { "User-Agent": USER_AGENT, ...opts.headers },
         signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),
       });

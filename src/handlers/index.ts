@@ -4,12 +4,13 @@ import { nwsTemp } from "./nws-temp.ts";
 import { openMeteo } from "./openmeteo.ts";
 import { pegelonline } from "./pegelonline.ts";
 import { releases } from "./releases.ts";
+import { statcanLfs } from "./statcan-lfs.ts";
 import { swpcKp } from "./swpc-kp.ts";
 import { wikipedia } from "./wikipedia.ts";
 import type { Handler } from "./types.ts";
 
 /** Order matters only when two handlers could match; the first match wins. */
-export const HANDLERS: Handler<any>[] = [nwsTemp, openMeteo, pegelonline, nwps, swpcKp, wikipedia, releases];
+export const HANDLERS: Handler<any>[] = [nwsTemp, openMeteo, pegelonline, nwps, swpcKp, wikipedia, releases, statcanLfs];
 
 export function findHandler(m: Market): { handler: Handler<any>; params: unknown } | null {
   for (const handler of HANDLERS) {
