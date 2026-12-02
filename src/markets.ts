@@ -70,7 +70,11 @@ const MONTHS: Record<string, number> = {
 /** "Dec 7, 2026" or "December 7, 2026" -> { y, m (0-based), d }. */
 export function parseDateWords(s: string): { y: number; m: number; d: number } | null {
   const r = /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})\b/i.exec(s);
-  if (!r) return null;
+  if (!r) {
+    // ISO form, as in "by 2026-12-08 23:59 UTC".
+    const iso = /\b(20\d\d)-(\d{2})-(\d{2})\b/.exec(s);
+    return iso ? { y: Number(iso[1]), m: Number(iso[2]) - 1, d: Number(iso[3]) } : null;
+  }
   return { y: Number(r[3]), m: MONTHS[r[1].toLowerCase()], d: Number(r[2]) };
 }
 

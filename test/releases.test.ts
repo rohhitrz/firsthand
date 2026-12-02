@@ -31,6 +31,9 @@ test("matches release questions and reads 'or later'", () => {
   assert.equal(node?.orLater, true);
   assert.equal(matchRelease("Will Kubernetes v1.37.4 be released by Dec 10, 2026?")?.project, "kubernetes");
   assert.equal(matchRelease("Will Bun bun-v1.4.6 or later be published on GitHub by Dec 11, 2026?")?.project, "bun");
+  const listed = matchRelease("Will Go 1.27.5 be listed with a release date at go.dev/doc/devel/release by 2026-12-08 23:59 UTC?");
+  assert.equal(listed?.project, "go");
+  assert.equal(listed?.deadline.toISOString(), "2026-12-08T23:59:00.000Z");
   assert.equal(matchRelease("Will the Go team publish a blog post by Dec 8, 2026?"), null);
   assert.equal(matchRelease("Will Central Park's minimum temperature on Dec 4, 2026 be 46°F or higher?"), null);
 });
