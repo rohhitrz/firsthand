@@ -103,8 +103,11 @@ All three are in `.gitignore`.
    fewer than 2 earlier submissions on the market, same side as any earlier one, a fact not sent before,
    12 hours since the last one, the headline number moved enough since the last one (1°F, 5 cm, 0.5 ft),
    and the handler did not flag its own evidence as too weak (for example a river trend more than 2 days out).
-4. **Bundle**: note + one link to the primary record + a CSV of the rows (3 items).
-5. **Log**: every API call, source fetch, submission and result goes to `runs/YYYY-MM-DD.jsonl`.
+4. **Hourly limit**: Delphi allows a set number of submits per hour (5 on a standard account). Markets go
+   soonest cutoff first; once the hour is used up, the rest wait and `npm run watch` comes back just after the
+   hour resets instead of waiting its full interval. A 429 from Delphi is treated the same way.
+5. **Bundle**: note + one link to the primary record + a CSV of the rows (3 items).
+6. **Log**: every API call, source fetch, submission and result goes to `runs/YYYY-MM-DD.jsonl`.
    That log is also what stops it from repeating itself across runs.
 
 ## Handlers

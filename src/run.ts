@@ -16,18 +16,41 @@ export interface RunOptions {
 
 const say = (s: string) => console.log(s);
 
+export interface RunResult {
+  /** Set when a finding that passed the gates was held for Delphi's hourly cap: run again at this time. */
+  nextPassAt?: Date;
+  submitted: number;
+  deferred: number;
+}
+
 /** One pass: read markets, compute, gate, write and (unless dry) submit. */
-export async function runOnce(cfg: Config, opts: RunOptions): Promise<void> {
+export async function runOnce(cfg: Config, opts: RunOptions): Promise<RunResult> {
   const now = opts.now ?? new Date();
   const client = cfg.apiKey ? new DelphiClient(cfg) : null;
   if (!opts.dry && !client) throw new Error("A live run needs DELPHI_API_ACCESS_KEY in .env. Use `npm run dry` to try it without keys.");
 
   let tier: string | null = null;
+  // Delphi's per-hour submit budget. Markets are taken soonest cutoff first, so when the hour
+  // runs out it is the later markets that wait for the next pass, not the urgent ones.
+  let left: number | null = null;
+  let hourEndsAt: Date | null = null;
+  let maxPerMarket = cfg.maxPerMarket;
+  const result: RunResult = { submitted: 0, deferred: 0 };
   if (client) {
     const ok = await preflight(client);
-    if (!ok.ok && !opts.dry) return;
+    if (!ok.ok && !opts.dry) return result;
     tier = ok.tier;
+    left = ok.left;
+    hourEndsAt = ok.hourEndsAt;
+    if (ok.perMarket !== null) maxPerMarket = Math.min(maxPerMarket, ok.perMarket);
   }
+  const defer = (m: Market, handler: string, why: string, at: Date | null) => {
+    result.deferred++;
+    const next = at ?? new Date(now.getTime() + 60 * 60_000);
+    if (!result.nextPassAt || next.getTime() < result.nextPassAt.getTime()) result.nextPassAt = next;
+    say(`  wait: ${why}; queued for the next pass at ${next.toISOString()}`);
+    log({ type: "skip", market: m.address, handler, reason: `deferred: ${why}` });
+  };
 
   const markets = (await fetchMarkets(cfg.marketsUrl)).sort(byCutoff);
   const candidates: { m: Market; handler: ReturnType<typeof findHandler> }[] = [];
@@ -58,6 +81,12 @@ export async function runOnce(cfg: Config, opts: RunOptions): Promise<void> {
       } catch (err) {
         report(err, m);
         if (!opts.dry) continue;
+      }
+      if (entry && !entry.canSubmit && /rate|hour/i.test(entry.reason ?? "")) {
+        // Only the hourly limit is in the way: still compute and gate, and queue it if it passes.
+        left = 0;
+        if (entry.rateLimit?.resetAt && !Number.isNaN(Date.parse(entry.rateLimit.resetAt))) hourEndsAt = new Date(entry.rateLimit.resetAt);
+        entry = { ...entry, canSubmit: true };
       }
       if (entry && !entry.canSubmit) {
         say(`  skip: entry-state says ${entry.reason ?? "cannot submit"}`);
@@ -97,12 +126,17 @@ export async function runOnce(cfg: Config, opts: RunOptions): Promise<void> {
         tier,
         now,
       },
-      { minEdge: cfg.minEdge, minConviction: cfg.minConviction, maxPerMarket: cfg.maxPerMarket },
+      { minEdge: cfg.minEdge, minConviction: cfg.minConviction, maxPerMarket },
     );
     say(`  model P(Yes) ${(finding.pYes * 100).toFixed(1)}% vs market ${(m.odds.yes * 100).toFixed(1)}% → edge ${(gate.edge * 100).toFixed(1)} pts, side ${gate.side}`);
     if (!gate.submit) {
       say(`  hold: ${gate.reasons.join("; ")}`);
       log({ type: "skip", market: m.address, handler: h.handler.name, reason: `gate: ${gate.reasons.join("; ")}` });
+      continue;
+    }
+
+    if (!opts.dry && left !== null && left <= 0) {
+      defer(m, h.handler.name, "Delphi's hourly submit limit is used up", hourEndsAt ? new Date(hourEndsAt.getTime() + 60_000) : null);
       continue;
     }
 
@@ -124,6 +158,8 @@ export async function runOnce(cfg: Config, opts: RunOptions): Promise<void> {
 
     try {
       const r = await client!.submit(bundle, DelphiClient.idempotencyKey(m.address, finding.factKey));
+      if (left !== null) left--;
+      result.submitted++;
       const status = r.data.status;
       say(`  submitted: ${r.data.id} (${status}${r.data.code ? `, ${r.data.code}` : ""})`);
       log({ type: "submission", market: m.address, handler: h.handler.name, side: gate.side, pYes: finding.pYes, odds: m.odds.yes, factKey: finding.factKey, value: finding.value ?? null, id: r.data.id, status, code: r.data.code, dry: false });
@@ -138,30 +174,50 @@ export async function runOnce(cfg: Config, opts: RunOptions): Promise<void> {
         });
       }
     } catch (err) {
+      if (err instanceof DelphiError && (err.code === "rate_limited" || (err.status === 429 && err.code !== "cap_reached"))) {
+        // Not an error for us: the hour is used up (perhaps by another run). Wait and try again.
+        const wait = (err.retryAfterSeconds ?? 0) * 1000;
+        defer(m, h.handler.name, `Delphi said rate_limited`, wait > 0 ? new Date(Date.now() + wait + 5_000) : hourEndsAt ? new Date(hourEndsAt.getTime() + 60_000) : null);
+        left = 0;
+        continue;
+      }
       report(err, m);
-      if (err instanceof DelphiError && (err.code === "rate_limited" || err.code === "terms_not_accepted" || err.status === 401)) break;
+      if (err instanceof DelphiError && (err.code === "terms_not_accepted" || err.status === 401)) break;
     }
   }
+  return result;
 }
 
-async function preflight(client: DelphiClient): Promise<{ ok: boolean; tier: string | null }> {
+interface Preflight {
+  ok: boolean;
+  tier: string | null;
+  left: number | null;
+  hourEndsAt: Date | null;
+  perMarket: number | null;
+}
+
+async function preflight(client: DelphiClient): Promise<Preflight> {
+  const none = { left: null, hourEndsAt: null, perMarket: null };
   try {
     const terms = await client.terms();
     if (!terms.acceptedAt) {
       say(`Delphi terms ${terms.version} are not accepted on this account yet. Read and accept them yourself: ${terms.url}`);
-      return { ok: false, tier: null };
+      return { ok: false, tier: null, ...none };
     }
     const limits = await client.limits();
     const tier = limits.standing?.tier ?? null;
-    say(`Account tier: ${tier ?? "unknown"} (${limits.standing?.submissionsPerMarket ?? "?"} per market).`);
+    const left = typeof limits.submitsLeftThisHour === "number" ? limits.submitsLeftThisHour : null;
+    const hourEndsAt = limits.hourEndsAt && !Number.isNaN(Date.parse(limits.hourEndsAt)) ? new Date(limits.hourEndsAt) : null;
+    const perMarket = typeof limits.standing?.submissionsPerMarket === "number" ? limits.standing.submissionsPerMarket : null;
+    say(`Account tier: ${tier ?? "unknown"} (${perMarket ?? "?"} per market; ${left ?? "?"} of ${limits.submitsPerHour ?? "?"} submits left this hour).`);
     if (tier && /restricted|blocked/i.test(tier)) {
       say(`Stopping: the account is ${tier} (${(limits.standing.restrictedReasons ?? []).join(", ")}).`);
-      return { ok: false, tier };
+      return { ok: false, tier, ...none };
     }
-    return { ok: true, tier };
+    return { ok: true, tier, left, hourEndsAt, perMarket };
   } catch (err) {
     report(err);
-    return { ok: false, tier: null };
+    return { ok: false, tier: null, ...none };
   }
 }
 

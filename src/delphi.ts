@@ -31,6 +31,9 @@ export interface Standing {
 
 export interface Limits {
   standing: Standing;
+  submitsPerHour?: number;
+  submitsLeftThisHour?: number;
+  hourEndsAt?: string;
   [k: string]: unknown;
 }
 

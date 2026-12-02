@@ -27,13 +27,19 @@ async function main(): Promise<void> {
       const minutes = Number(opt("every") ?? 60);
       for (;;) {
         console.log(`\n=== ${new Date().toISOString()} ===`);
+        let waitMs = minutes * 60_000;
         try {
-          await runOnce(cfg, { dry: flag("dry"), only: opt("only") });
+          const r = await runOnce(cfg, { dry: flag("dry"), only: opt("only") });
           if (cfg.apiKey) await pollResults(cfg, 0);
+          // Something passed the gates but waited for Delphi's hourly limit: come back when the hour resets.
+          if (r.nextPassAt) {
+            waitMs = Math.min(waitMs, Math.max(60_000, r.nextPassAt.getTime() - Date.now()));
+            console.log(`${r.deferred} submission(s) waiting for the hourly limit; next pass at ${new Date(Date.now() + waitMs).toISOString()}.`);
+          }
         } catch (err) {
           console.error(String(err));
         }
-        await sleep(minutes * 60_000);
+        await sleep(waitMs);
       }
     }
 
