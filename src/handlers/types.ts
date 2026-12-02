@@ -35,3 +35,11 @@ export interface Handler<P = unknown> {
   match(market: Market): P | null;
   run(market: Market, params: P, now: Date): Promise<Finding>;
 }
+
+/**
+ * Thrown when the source doesn't cover the market yet (e.g. the forecast grid ends before the
+ * target day). Not a failure: the market is held quietly and tried again on the next pass.
+ */
+export class NotYet extends Error {
+  override name = "NotYet";
+}

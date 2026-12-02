@@ -66,14 +66,54 @@ export function parseGithubReleases(list: { tag_name: string; published_at: stri
     .filter((r): r is Release => r.version !== null);
 }
 
-/** kubernetes/website data/releases/schedule.yaml: the `next` patch with its targetDate. */
+/**
+ * kubernetes/website data/releases/schedule.yaml: the targetDate of the patch entry for `target`.
+ * Reads only the YAML list item that holds `release: <target>`, never a neighbouring entry's date.
+ */
 export function parseK8sSchedule(yaml: string, target: Version): Date | null {
+  const lines = yaml.split("\n");
   const v = fmtVersion(target).replace(/\./g, "\\.");
-  const m = new RegExp(`release:\\s*"?${v}"?`).exec(yaml);
-  if (!m) return null;
-  const around = yaml.slice(Math.max(0, m.index - 250), m.index + 250);
-  const d = /targetDate:\s*"?(\d{4}-\d{2}-\d{2})/.exec(around);
-  return d ? new Date(`${d[1]}T00:00:00Z`) : null;
+  const re = new RegExp(`^(\\s*)(-\\s+)?release:\\s*"?${v}"?\\s*$`);
+  const i = lines.findIndex((l) => re.test(l));
+  if (i < 0) return null;
+  const m = re.exec(lines[i])!;
+  const keyCol = m[1].length + (m[2]?.length ?? 0); // column where this item's keys start
+  const isKeyLine = (l: string) => l.length > keyCol && /^\s*$/.test(l.slice(0, keyCol)) && /^[A-Za-z]/.test(l.slice(keyCol));
+  const startsItem = (l: string) => {
+    const d = /^(\s*)-(\s+)\S/.exec(l);
+    return d !== null && d[1].length + 1 + d[2].length === keyCol;
+  };
+  const block = [lines[i]];
+  if (!m[2]) {
+    for (let j = i - 1; j >= 0; j--) {
+      const l = lines[j];
+      if (startsItem(l)) { block.push(l); break; }
+      if (!isKeyLine(l)) break;
+      block.push(l);
+    }
+  }
+  for (let j = i + 1; j < lines.length; j++) {
+    const l = lines[j];
+    if (startsItem(l) || !isKeyLine(l)) break;
+    block.push(l);
+  }
+  for (const l of block) {
+    const d = /targetDate:\s*"?(\d{4}-\d{2}-\d{2})/.exec(l);
+    if (d) return new Date(`${d[1]}T00:00:00Z`);
+  }
+  return null;
+}
+
+/**
+ * P(a scheduled patch lands by the deadline). Kubernetes patches usually ship on the target date,
+ * occasionally a day or two late, so a target on the deadline day itself is much less safe.
+ */
+export function scheduledProbability(targetDate: Date, deadline: Date): number {
+  const marginDays = (deadline.getTime() - targetDate.getTime()) / 86_400_000; // target is 00:00Z of its day
+  if (marginDays < 0) return 0.08;
+  if (marginDays < 1) return 0.6;
+  if (marginDays < 2) return 0.75;
+  return 0.85;
 }
 
 function gh(repo: string): (token: string | null) => Promise<Release[]> {
@@ -216,7 +256,7 @@ export function releaseModel(p: ReleaseParams, releases: Release[], now: Date, s
     pOne = 0;
     pYes = P_FLOOR;
   } else if (scheduled) {
-    pOne = scheduled.getTime() <= p.deadline.getTime() ? 0.85 : 0.08;
+    pOne = scheduledProbability(scheduled, p.deadline);
     pYes = p.orLater || stepsNeeded <= 1 ? pOne : pOne * 0.3;
   } else {
     pOne = gaps.length >= 3 ? cadenceProbability(gaps, elapsedDays, windowDays) : 0.5;
@@ -264,7 +304,7 @@ export const releases: Handler<ReleaseParams> = {
       );
       if (m.scheduled) {
         facts.push(`The published patch schedule targets ${fmtVersion(p.target)} for ${day(m.scheduled)}, ${m.scheduled.getTime() <= p.deadline.getTime() ? "on or before" : "after"} the market's deadline (${day(p.deadline)}).`);
-        working.push(`Schedule target ${day(m.scheduled)} vs deadline ${day(p.deadline)} → P(one release in time) = ${round(m.pOne * 100)}% (scheduled patch releases usually land on the target date).`);
+        working.push(`Schedule target ${day(m.scheduled)} vs deadline ${day(p.deadline)} → P(one release in time) = ${round(m.pOne * 100)}% (scheduled patch releases usually land on the target date, sometimes a day or two late).`);
       } else if (m.gapsDays.length >= 3) {
         const longer = m.gapsDays.filter((g) => g > m.elapsedDays);
         const hit = longer.filter((g) => g <= m.elapsedDays + m.windowDays).length;

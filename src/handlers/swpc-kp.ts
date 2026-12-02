@@ -1,7 +1,7 @@
 import { CMP_WORDS, probReported, round, type Cmp } from "../calc.ts";
 import { fetchJson, fetchText } from "../http.ts";
 import { marketComparator, type Market } from "../markets.ts";
-import type { Finding, Handler } from "./types.ts";
+import { NotYet, type Finding, type Handler } from "./types.ts";
 
 /**
  * Geomagnetic storm markets on the NOAA planetary K-index (Kp), e.g. "Kp 5 or higher between
@@ -163,7 +163,7 @@ export function kpModel(p: KpParams, series: KpRow[], outlook: OutlookDay[], now
     }
     days.push({ day: label, source: "none", maxKp: null, p: NaN });
   }
-  if (days.some((d) => d.source === "none")) throw new Error(`No Kp forecast or outlook covers ${days.filter((d) => d.source === "none").map((d) => d.day).join(", ")}`);
+  if (days.some((d) => d.source === "none")) throw new NotYet(`No Kp forecast or outlook covers ${days.filter((d) => d.source === "none").map((d) => d.day).join(", ")}`);
   const raw = alreadyHit ? 1 : 1 - days.reduce((acc, d) => acc * (1 - d.p), 1);
   const pYes = Math.min(1 - P_FLOOR, Math.max(P_FLOOR, raw));
   const known = days.map((d) => d.maxKp).filter((x): x is number => x !== null);

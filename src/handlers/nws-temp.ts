@@ -1,7 +1,7 @@
 import { CMP_WORDS, cToF, horizonSd, probReported, round, type Cmp } from "../calc.ts";
 import { fetchJson } from "../http.ts";
 import { marketComparator, parseDateWords, type Market } from "../markets.ts";
-import type { Finding, Handler } from "./types.ts";
+import { NotYet, type Finding, type Handler } from "./types.ts";
 
 /** A normal tail is too sure of itself for weather; never claim more than 97/3. */
 const P_FLOOR = 0.03;
@@ -152,7 +152,7 @@ export const nwsTemp: Handler<TempParams> = {
 
     const { start, end } = cliDayWindow(p.date, p.place.stdOffset);
     const ext = dayExtreme(expandHourly(temp.values), start, end, p.kind);
-    if (!ext) throw new Error(`Grid does not cover ${start.toISOString()}..${end.toISOString()} yet`);
+    if (!ext) throw new NotYet(`the NWS grid forecast does not reach ${start.toISOString()}..${end.toISOString()} yet`);
     const model = tempModel(p, ext.valueF, ext.at, now);
 
     const issued = grid.properties.updateTime;

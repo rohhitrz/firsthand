@@ -10,6 +10,7 @@ import {
   parseGoReleasePage,
   parseK8sSchedule,
   parseNodeIndex,
+  scheduledProbability,
   releaseModel,
   releases,
   type Release,
@@ -48,6 +49,34 @@ test("record parsers", () => {
   const yaml = `schedules:\n- endOfLifeDate: "2027-10-28"\n  next:\n    cherryPickDeadline: "2026-12-05"\n    release: 1.37.4\n    targetDate: "2026-12-09"\n  release: "1.37"\n`;
   assert.equal(parseK8sSchedule(yaml, [1, 37, 4])?.toISOString().slice(0, 10), "2026-12-09");
   assert.equal(parseK8sSchedule(yaml, [1, 36, 9]), null);
+  // Real layout: several lines, each with a "next" patch and a list of previous ones.
+  const real = [
+    "schedules:",
+    "- endOfLifeDate: \"2027-10-28\"",
+    "  next:",
+    "    cherryPickDeadline: \"2026-12-04\"",
+    "    release: 1.37.4",
+    "    targetDate: \"2026-12-08\"",
+    "  previousPatches:",
+    "  - cherryPickDeadline: \"2026-11-20\"",
+    "    release: 1.37.3",
+    "    targetDate: \"2026-11-25\"",
+    "  - cherryPickDeadline: \"2026-10-09\"",
+    "    release: 1.37.2",
+    "  release: \"1.37\"",
+    "- endOfLifeDate: \"2027-06-28\"",
+    "  next:",
+    "    cherryPickDeadline: \"2026-12-18\"",
+    "    release: 1.36.8",
+    "    targetDate: \"2026-12-22\"",
+    "",
+  ].join("\n");
+  const day = (v: [number, number, number]) => parseK8sSchedule(real, v)?.toISOString().slice(0, 10) ?? null;
+  assert.equal(day([1, 37, 4]), "2026-12-08");
+  assert.equal(day([1, 37, 3]), "2026-11-25");
+  assert.equal(day([1, 36, 8]), "2026-12-22");
+  assert.equal(day([1, 37, 2]), null); // its own entry has no date: never borrow a neighbour's
+  assert.equal(day([1, 37, 40]), null);
   assert.ok(cmpVersion([1, 27, 5], [1, 27, 4]) > 0);
 });
 
@@ -64,6 +93,14 @@ test("line gaps and cadence probability", () => {
   assert.equal(cadenceProbability(gaps, 40, 3), 0.5);
 });
 
+test("a scheduled patch is less safe the closer its target is to the deadline", () => {
+  const deadline = new Date("2026-12-10T23:59:00Z");
+  assert.equal(scheduledProbability(new Date("2026-12-08T00:00:00Z"), deadline), 0.85);
+  assert.equal(scheduledProbability(new Date("2026-12-09T00:00:00Z"), deadline), 0.75);
+  assert.equal(scheduledProbability(new Date("2026-12-10T00:00:00Z"), deadline), 0.6);
+  assert.equal(scheduledProbability(new Date("2026-12-11T00:00:00Z"), deadline), 0.08);
+});
+
 test("release model: already out, scheduled, cadence and multi-step", () => {
   const p = matchRelease("Will Go 1.27.5 be released by Dec 8, 2026?")!;
   const out = releaseModel(p, [...goHistory, rel("1.27.5", "2026-12-02")], now, null);
@@ -74,7 +111,7 @@ test("release model: already out, scheduled, cadence and multi-step", () => {
   const two = releaseModel({ ...p, target: [1, 27, 6] }, goHistory, now, null);
   assert.ok(two.pYes <= cad.pYes);
   const k = matchRelease("Will Kubernetes v1.37.4 be released by Dec 10, 2026?")!;
-  assert.equal(releaseModel(k, [rel("1.37.3", "2026-11-12")], now, new Date("2026-12-09T00:00:00Z")).pYes, 0.85);
+  assert.equal(releaseModel(k, [rel("1.37.3", "2026-11-12")], now, new Date("2026-12-08T00:00:00Z")).pYes, 0.85);
   assert.equal(releaseModel(k, [rel("1.37.3", "2026-11-12")], now, new Date("2026-12-16T00:00:00Z")).pYes, 0.08);
 });
 

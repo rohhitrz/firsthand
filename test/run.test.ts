@@ -137,3 +137,33 @@ test("a 429 rate_limited from Delphi is queued, not reported as an error", async
   assert.ok(r.nextPassAt);
   assert.doesNotMatch(text, /Delphi error/);
 });
+
+test("a forecast that doesn't reach the target day yet is a quiet hold, not an error", async () => {
+  rmSync(process.env.FIRSTHAND_RUNS_DIR!, { recursive: true, force: true });
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.endsWith("markets.json")) return new Response(fixture);
+    if (url.includes("/points/")) {
+      return new Response(JSON.stringify({ properties: { forecastGridData: "https://api.weather.gov/gridpoints/OKX/33,37", gridId: "OKX", gridX: 33, gridY: 37 } }));
+    }
+    if (url.includes("/gridpoints/")) {
+      const values = [{ validTime: "2026-12-02T00:00:00Z/PT12H", value: 6 }];
+      return new Response(JSON.stringify({ properties: { updateTime: "2026-12-02T14:01:22+00:00", temperature: { uom: "wmoUnit:degC", values } } }));
+    }
+    return new Response("nope", { status: 404 });
+  }) as typeof fetch;
+  const out: string[] = [];
+  const realLog = console.log;
+  console.log = (s: string) => void out.push(s);
+  try {
+    await runOnce(cfg, { dry: true, now: new Date("2026-12-02T15:00:00Z") });
+  } finally {
+    globalThis.fetch = real;
+    console.log = realLog;
+  }
+  const text = out.join("\n");
+  assert.match(text, /hold: the NWS grid forecast does not reach .* yet; trying again next pass/, text);
+  assert.doesNotMatch(text.split("Kaub")[0], /could not compute/);
+  assert.ok(readLog().some((e) => e.type === "skip" && e.reason.startsWith("not_yet:")));
+});

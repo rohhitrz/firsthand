@@ -1,7 +1,7 @@
 import { CMP_WORDS, horizonSd, probReported, round, type Cmp } from "../calc.ts";
 import { fetchJson } from "../http.ts";
 import { marketComparator, parseDateWords, parseUtcTime, type Market } from "../markets.ts";
-import type { Finding, Handler } from "./types.ts";
+import { NotYet, type Finding, type Handler } from "./types.ts";
 
 /**
  * Airport temperature at a set hour, settled on the METAR (whole °C), e.g. Warsaw Chopin (EPWA)
@@ -80,7 +80,7 @@ export interface MetarModel {
 /** Mean of the models; spread combines their disagreement with lead-time error. */
 export function metarModel(p: MetarParams, values: Record<string, number>, now: Date): MetarModel {
   const xs = Object.values(values);
-  if (xs.length < 2) throw new Error("Fewer than two models cover the target hour");
+  if (xs.length < 2) throw new NotYet("Fewer than two models cover the target hour yet");
   const meanC = xs.reduce((a, b) => a + b, 0) / xs.length;
   const spreadC = Math.sqrt(xs.reduce((a, b) => a + (b - meanC) ** 2, 0) / (xs.length - 1));
   const leadDays = Math.max(0, (p.target.getTime() - now.getTime()) / 86_400_000);

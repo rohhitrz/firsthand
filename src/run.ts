@@ -3,6 +3,7 @@ import { DelphiClient, DelphiError, type EntryState } from "./delphi.ts";
 import { queueFeedback } from "./feedback.ts";
 import { decide, type PriorSubmission } from "./gates.ts";
 import { findHandler } from "./handlers/index.ts";
+import { NotYet } from "./handlers/types.ts";
 import { HttpError } from "./http.ts";
 import { liveSubmissions, log, readLog } from "./log.ts";
 import { byCutoff, fetchMarkets, triageReason, type Market } from "./markets.ts";
@@ -99,6 +100,11 @@ export async function runOnce(cfg: Config, opts: RunOptions): Promise<RunResult>
     try {
       finding = await h.handler.run(m, h.params, now);
     } catch (err) {
+      if (err instanceof NotYet) {
+        say(`  hold: ${err.message}; trying again next pass`);
+        log({ type: "skip", market: m.address, handler: h.handler.name, reason: `not_yet: ${err.message.slice(0, 200)}` });
+        continue;
+      }
       say(`  skip: could not compute (${String(err).slice(0, 160)})`);
       log({ type: "skip", market: m.address, handler: h.handler.name, reason: `compute_failed: ${String(err).slice(0, 200)}` });
       if (err instanceof HttpError && err.status >= 500) {
