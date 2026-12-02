@@ -21,7 +21,7 @@ export type LogEvent =
       dry: boolean;
     }
   | { type: "result"; id: string; market: string; status: string; verdict?: string; reason?: string; amount?: string; bountyState?: string; zeroPayReason?: string }
-  | { type: "skip"; market: string; handler?: string; reason: string }
+  | { type: "skip"; market: string; handler?: string; reason: string; factKey?: string; http429?: boolean }
   | { type: "note"; message: string };
 
 export type Logged = LogEvent & { ts: string };

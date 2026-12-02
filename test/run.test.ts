@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";
 import { test } from "node:test";
 import type { Config } from "../src/config.ts";
-import { readLog } from "../src/log.ts";
-import { runOnce } from "../src/run.ts";
+import { log, readLog } from "../src/log.ts";
+import { priorFromLog, runOnce } from "../src/run.ts";
 
 const fixture = readFileSync(new URL("./fixtures/markets.sample.json", import.meta.url), "utf8");
 
@@ -63,8 +63,19 @@ test("dry run without keys computes and prints, sends nothing", async () => {
 });
 
 /** A live pass against a stubbed Delphi that has `left` submits left this hour. */
-async function livePass(left: number, opts: { postStatus?: number } = {}) {
-  rmSync(process.env.FIRSTHAND_RUNS_DIR!, { recursive: true, force: true }); // a clean log for each case
+interface LiveOpts {
+  postStatus?: number;
+  error429?: { code: string; limit?: string };
+  entry?: Record<string, unknown>;
+  keepLog?: boolean;
+  /** submitsLeftThisHour for the 2nd, 3rd, ... /limits read (the first is `left`). */
+  laterLeft?: number[];
+  limitsMissing?: boolean;
+}
+
+async function livePass(left: number, opts: LiveOpts = {}) {
+  if (!opts.keepLog) rmSync(process.env.FIRSTHAND_RUNS_DIR!, { recursive: true, force: true }); // a clean log for each case
+  let limitsReads = 0;
   const posts: RequestInit[] = [];
   const real = globalThis.fetch;
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -73,19 +84,22 @@ async function livePass(left: number, opts: { postStatus?: number } = {}) {
     if (url.endsWith("markets.json")) return new Response(fixture);
     if (url.endsWith("/v1/terms")) return Response.json({ version: "2026-11-18", url: "https://delphi.fyi/tos", acceptedAt: "2026-12-02T15:30:00Z" });
     if (url.endsWith("/v1/limits")) {
+      const n = limitsReads++;
+      if (opts.limitsMissing) return Response.json({ standing: { tier: "standard", submissionsPerMarket: 3, restrictedReasons: [] } });
       return Response.json({
         submitsPerHour: 5,
-        submitsLeftThisHour: left,
+        submitsLeftThisHour: n === 0 ? left : (opts.laterLeft?.[n - 1] ?? left),
         hourEndsAt: "2026-12-02T16:00:00.000Z",
         standing: { tier: "standard", submissionsPerMarket: 3, restrictedReasons: [] },
       });
     }
-    if (url.includes("/entry-state")) return Response.json({ canSubmit: true, remainingOnMarket: 3 });
+    if (url.includes("/entry-state")) return Response.json(opts.entry ?? { canSubmit: true, remainingOnMarket: 3 });
     if (url.includes("/v1/submissions?")) return Response.json({ items: [], nextCursor: null });
     if (method === "POST" && url.endsWith("/v1/submissions")) {
       posts.push(init!);
-      if (opts.postStatus === 429) {
-        return Response.json({ error: { code: "rate_limited", message: "hourly limit", retryable: true, retryAfterSeconds: 120 } }, { status: 429 });
+      if (opts.postStatus === 429 || opts.error429) {
+        const e = opts.error429 ?? { code: "rate_limited", limit: "hourly" };
+        return Response.json({ error: { ...e, message: "limit", retryable: true, retryAfterSeconds: 120 } }, { status: 429 });
       }
       return Response.json({ id: `sub_${posts.length}`, status: "queued" }, { status: 202 });
     }
@@ -166,4 +180,51 @@ test("a forecast that doesn't reach the target day yet is a quiet hold, not an e
   assert.match(text, /hold: the NWS grid forecast does not reach .* yet; trying again next pass/, text);
   assert.doesNotMatch(text.split("Kaub")[0], /could not compute/);
   assert.ok(readLog().some((e) => e.type === "skip" && e.reason.startsWith("not_yet:")));
+});
+
+test("an entry-state block that isn't the hourly limit skips the market and leaves the budget alone", async () => {
+  const { r, posts, text } = await livePass(3, { entry: { canSubmit: false, reason: "not_open", remainingOnMarket: 3 } });
+  assert.equal(posts.length, 0);
+  assert.equal(r.deferred, 0);
+  assert.match(text, /skip: entry-state says not_open/);
+});
+
+test("entry-state rate_limited queues the finding for the next pass", async () => {
+  const { r, posts } = await livePass(3, { entry: { canSubmit: false, reason: "rate_limited", remainingOnMarket: 3, rateLimit: { resetAt: "2026-12-02T16:00:00.000Z" } } });
+  assert.equal(posts.length, 0);
+  assert.equal(r.deferred, 1);
+  assert.equal(r.nextPassAt?.toISOString(), "2026-12-02T16:01:00.000Z");
+});
+
+test("a 429 that isn't the hourly limit waits for that market only, and the retry uses a new key", async () => {
+  const first = await livePass(3, { error429: { code: "rate_limited", limit: "bytes_24h" } });
+  assert.equal(first.r.deferred, 1);
+  assert.match(first.text, /Delphi said rate_limited \(bytes_24h\)/);
+  const second = await livePass(3, { keepLog: true });
+  assert.equal(second.posts.length, 1);
+  const k1 = new Headers(first.posts[0].headers).get("Idempotency-Key");
+  const k2 = new Headers(second.posts[0].headers).get("Idempotency-Key");
+  assert.notEqual(k1, k2, "a fresh key after a 429");
+});
+
+test("the budget is re-read just before a submit", async () => {
+  const { r, posts, text } = await livePass(2, { laterLeft: [0] });
+  assert.equal(posts.length, 0, text);
+  assert.equal(r.deferred, 1);
+});
+
+test("a /limits answer without the hourly fields is logged and still runs", async () => {
+  const { posts, text } = await livePass(3, { limitsMissing: true });
+  assert.match(text, /has no submitsLeftThisHour or hourEndsAt/);
+  assert.equal(posts.length, 1);
+});
+
+test("a submission later rejected doesn't count toward the per-market limit", () => {
+  rmSync(process.env.FIRSTHAND_RUNS_DIR!, { recursive: true, force: true });
+  const base = { type: "submission" as const, market: "0xm", handler: "x", side: "yes" as const, pYes: 0.8, odds: 0.5, value: null, status: "queued", dry: false };
+  log({ ...base, factKey: "a", id: "s1" });
+  log({ ...base, factKey: "b", id: "s2" });
+  log({ type: "result", id: "s1", market: "0xm", status: "rejected" });
+  const prior = priorFromLog(readLog(), "0xm");
+  assert.deepEqual(prior.map((p) => p.factKey), ["b"]);
 });

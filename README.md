@@ -81,7 +81,8 @@ All three are in `.gitignore`.
 | `401` | Check `DELPHI_API_ACCESS_KEY`: a Mainnet key, made with the same sign-in as the Delphi account |
 | `terms_not_accepted` | Accept the terms on Delphi yourself, at the URL it prints |
 | `404` on every call | The wallet is not synced to the account yet; wait, then `npm run check` |
-| `rate_limited` | It stops the pass and tries again next pass; nothing to do |
+| `rate_limited` | The hourly limit holds the rest of the pass; other limits hold just that market. It tries again later; nothing to do |
+| `hold: … trying again next pass` | The forecast doesn't reach that market's day yet; it is picked up once it does |
 | `compute_failed` in the log | A data source did not answer or changed shape; the market is skipped this pass |
 | A market you expected is missing from `npm run markets` | Its question did not match a handler; the market list and the handler table below show what is covered |
 
@@ -105,7 +106,9 @@ All three are in `.gitignore`.
    and the handler did not flag its own evidence as too weak (for example a river trend more than 2 days out).
 4. **Hourly limit**: Delphi allows a set number of submits per hour (5 on a standard account). Markets go
    soonest cutoff first; once the hour is used up, the rest wait and `npm run watch` comes back just after the
-   hour resets instead of waiting its full interval. A 429 from Delphi is treated the same way.
+   hour resets instead of waiting its full interval. The budget is re-read just before each submit. A 429 for
+   the hourly limit is treated the same way; any other 429 waits for that market only, and its retry uses a new
+   Idempotency-Key.
 5. **Bundle**: note + one link to the primary record + a CSV of the rows (3 items).
 6. **Log**: every API call, source fetch, submission and result goes to `runs/YYYY-MM-DD.jsonl`.
    That log is also what stops it from repeating itself across runs.

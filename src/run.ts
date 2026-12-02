@@ -5,7 +5,7 @@ import { decide, type PriorSubmission } from "./gates.ts";
 import { findHandler } from "./handlers/index.ts";
 import { NotYet } from "./handlers/types.ts";
 import { HttpError } from "./http.ts";
-import { liveSubmissions, log, readLog } from "./log.ts";
+import { latestResults, liveSubmissions, log, readLog } from "./log.ts";
 import { byCutoff, fetchMarkets, triageReason, type Market } from "./markets.ts";
 import { writeNote } from "./writer.ts";
 
@@ -45,12 +45,23 @@ export async function runOnce(cfg: Config, opts: RunOptions): Promise<RunResult>
     hourEndsAt = ok.hourEndsAt;
     if (ok.perMarket !== null) maxPerMarket = Math.min(maxPerMarket, ok.perMarket);
   }
-  const defer = (m: Market, handler: string, why: string, at: Date | null) => {
+  const defer = (m: Market, handler: string, why: string, at: Date | null, extra: { factKey?: string; http429?: boolean } = {}) => {
     result.deferred++;
     const next = at ?? new Date(now.getTime() + 60 * 60_000);
     if (!result.nextPassAt || next.getTime() < result.nextPassAt.getTime()) result.nextPassAt = next;
     say(`  wait: ${why}; queued for the next pass at ${next.toISOString()}`);
-    log({ type: "skip", market: m.address, handler, reason: `deferred: ${why}` });
+    log({ type: "skip", market: m.address, handler, reason: `deferred: ${why}`, ...extra });
+  };
+  /** Re-reads the hourly budget just before a submit; another run may have used some of it. */
+  const refreshBudget = async () => {
+    if (!client || left === null) return;
+    try {
+      const l = await client.limits();
+      if (typeof l.submitsLeftThisHour === "number") left = l.submitsLeftThisHour;
+      if (l.hourEndsAt && !Number.isNaN(Date.parse(l.hourEndsAt))) hourEndsAt = new Date(l.hourEndsAt);
+    } catch {
+      // keep the local count; a 429 on submit still stops us
+    }
   };
 
   const markets = (await fetchMarkets(cfg.marketsUrl)).sort(byCutoff);
@@ -83,8 +94,8 @@ export async function runOnce(cfg: Config, opts: RunOptions): Promise<RunResult>
         report(err, m);
         if (!opts.dry) continue;
       }
-      if (entry && !entry.canSubmit && /rate|hour/i.test(entry.reason ?? "")) {
-        // Only the hourly limit is in the way: still compute and gate, and queue it if it passes.
+      if (entry && !entry.canSubmit && entry.reason === "rate_limited") {
+        // Only the account's hourly limit is in the way: still compute and gate, and queue it if it passes.
         left = 0;
         if (entry.rateLimit?.resetAt && !Number.isNaN(Date.parse(entry.rateLimit.resetAt))) hourEndsAt = new Date(entry.rateLimit.resetAt);
         entry = { ...entry, canSubmit: true };
@@ -141,6 +152,7 @@ export async function runOnce(cfg: Config, opts: RunOptions): Promise<RunResult>
       continue;
     }
 
+    if (!opts.dry && left !== null && left > 0) await refreshBudget();
     if (!opts.dry && left !== null && left <= 0) {
       defer(m, h.handler.name, "Delphi's hourly submit limit is used up", hourEndsAt ? new Date(hourEndsAt.getTime() + 60_000) : null);
       continue;
@@ -163,7 +175,8 @@ export async function runOnce(cfg: Config, opts: RunOptions): Promise<RunResult>
     }
 
     try {
-      const r = await client!.submit(bundle, DelphiClient.idempotencyKey(m.address, finding.factKey));
+      const tries429 = events.filter((e) => e.type === "skip" && e.http429 && e.market === m.address && e.factKey === finding.factKey).length;
+      const r = await client!.submit(bundle, DelphiClient.idempotencyKey(m.address, finding.factKey, tries429));
       if (left !== null) left--;
       result.submitted++;
       const status = r.data.status;
@@ -180,11 +193,14 @@ export async function runOnce(cfg: Config, opts: RunOptions): Promise<RunResult>
         });
       }
     } catch (err) {
-      if (err instanceof DelphiError && (err.code === "rate_limited" || (err.status === 429 && err.code !== "cap_reached"))) {
-        // Not an error for us: the hour is used up (perhaps by another run). Wait and try again.
+      if (err instanceof DelphiError && err.status === 429 && err.code !== "cap_reached") {
+        // Not an error for us: wait and try again. Only the account's hourly limit stops the rest of
+        // the pass; any other 429 (call rate, file bytes, ...) waits for this market alone.
+        const accountWide = err.code === "rate_limited" && (err.limit === null || err.limit === "hourly");
         const wait = (err.retryAfterSeconds ?? 0) * 1000;
-        defer(m, h.handler.name, `Delphi said rate_limited`, wait > 0 ? new Date(Date.now() + wait + 5_000) : hourEndsAt ? new Date(hourEndsAt.getTime() + 60_000) : null);
-        left = 0;
+        const at = wait > 0 ? new Date(Date.now() + wait + 5_000) : accountWide && hourEndsAt ? new Date(hourEndsAt.getTime() + 60_000) : null;
+        defer(m, h.handler.name, `Delphi said ${err.code}${err.limit ? ` (${err.limit})` : ""}`, at, { factKey: finding.factKey, http429: true });
+        if (accountWide) left = 0;
         continue;
       }
       report(err, m);
@@ -215,6 +231,17 @@ async function preflight(client: DelphiClient): Promise<Preflight> {
     const left = typeof limits.submitsLeftThisHour === "number" ? limits.submitsLeftThisHour : null;
     const hourEndsAt = limits.hourEndsAt && !Number.isNaN(Date.parse(limits.hourEndsAt)) ? new Date(limits.hourEndsAt) : null;
     const perMarket = typeof limits.standing?.submissionsPerMarket === "number" ? limits.standing.submissionsPerMarket : null;
+    const missing = (["submitsLeftThisHour", "hourEndsAt"] as const).filter((k) => limits[k] === undefined || limits[k] === null);
+    if (missing.length) {
+      say(`Note: Delphi's /limits answer has no ${missing.join(" or ")}; the hourly limit is enforced by Delphi's 429s alone this pass.`);
+      log({ type: "note", message: `limits response missing ${missing.join(", ")}` });
+      queueFeedback({
+        key: `limits-missing:${missing.join(",")}`,
+        area: "api",
+        title: `GET /v1/limits answered without ${missing.join(" or ")}`,
+        text: `At ${new Date().toISOString()} GET /v1/limits returned no ${missing.join(" or ")}. Expected: both fields on every answer, as the docs describe, so an agent can pace itself instead of learning the limit from 429s.`,
+      });
+    }
     say(`Account tier: ${tier ?? "unknown"} (${perMarket ?? "?"} per market; ${left ?? "?"} of ${limits.submitsPerHour ?? "?"} submits left this hour).`);
     if (tier && /restricted|blocked/i.test(tier)) {
       say(`Stopping: the account is ${tier} (${(limits.standing.restrictedReasons ?? []).join(", ")}).`);
@@ -227,14 +254,18 @@ async function preflight(client: DelphiClient): Promise<Preflight> {
   }
 }
 
-function priorFromLog(events: ReturnType<typeof readLog>, market: string): PriorSubmission[] {
+/** Our own live submissions on a market, leaving out any that a later result says was rejected. */
+export function priorFromLog(events: ReturnType<typeof readLog>, market: string): PriorSubmission[] {
+  const results = latestResults(events);
   return liveSubmissions(events)
-    .filter((s) => s.market === market && s.status !== "rejected")
+    .filter((s) => s.market === market && s.status !== "rejected" && results.get(s.id!)?.status !== "rejected")
     .map((s) => ({ side: s.side, factKey: s.factKey, value: s.value ?? null, at: s.ts, id: s.id }) as PriorSubmission & { id: string | null });
 }
 
 /** Adds submissions the API knows about that our log does not (e.g. sent by another agent). */
 function mergePrior(fromLog: PriorSubmission[], api: { id: string; createdAt?: string; status: string }[]): PriorSubmission[] {
+  const rejected = new Set(api.filter((s) => s.status === "rejected").map((s) => s.id));
+  fromLog = fromLog.filter((p) => !rejected.has((p as PriorSubmission & { id?: string }).id ?? ""));
   const known = new Set(fromLog.map((p) => (p as PriorSubmission & { id?: string }).id));
   const extra = api
     .filter((s) => !known.has(s.id) && s.status !== "rejected")

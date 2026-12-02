@@ -180,8 +180,11 @@ export class DelphiClient {
    * the log line, the next run (even with a rewritten note) sends the same key, and Delphi returns
    * the first submission instead of making a second one.
    */
-  static idempotencyKey(marketAddress: string, factKey: string): string {
-    return createHash("sha256").update(`${marketAddress.toLowerCase()}\n${factKey}`).digest("hex");
+  static idempotencyKey(marketAddress: string, factKey: string, retryAfter429 = 0): string {
+    // After a 429 the next try uses a new key (attempt n), in case Delphi stored the 429 under the
+    // old one. n comes from the log, so a crash after a successful retry still repeats its key.
+    const tail = retryAfter429 > 0 ? `\n429-retry:${retryAfter429}` : "";
+    return createHash("sha256").update(`${marketAddress.toLowerCase()}\n${factKey}${tail}`).digest("hex");
   }
 
   /** POST /submissions. Returns the queued or rejected submission. Never retried automatically. */
