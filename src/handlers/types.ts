@@ -22,6 +22,11 @@ export interface Finding {
   csvName: string;
   /** Identifies the underlying fact (source + issue time) so we never send it twice. */
   factKey: string;
+  /** The headline number (e.g. the forecast minimum in °F). A follow-up is sent only if it moved by minChange or more. */
+  value?: number;
+  minChange?: number;
+  /** Set when the handler judges its own evidence too weak to send; the reason is logged. */
+  hold?: string;
 }
 
 export interface Handler<P = unknown> {

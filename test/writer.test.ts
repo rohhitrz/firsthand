@@ -2,7 +2,7 @@ import "./setup.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Finding } from "../src/handlers/types.ts";
-import { numbersAreGrounded, numbersIn, templateNote } from "../src/writer.ts";
+import { directionIsGrounded, numbersAreGrounded, numbersIn, templateNote } from "../src/writer.ts";
 
 const finding: Finding = {
   pYes: 0.12,
@@ -29,4 +29,11 @@ test("number grounding rejects invented figures", () => {
   const t = templateNote(finding);
   assert.equal(numbersAreGrounded("The grid minimum is 43.7°F, so P = 12%.", t), true);
   assert.equal(numbersAreGrounded("The grid minimum is 43.9°F.", t), false);
+});
+
+test("direction grounding rejects a flipped comparison or min/max word", () => {
+  const t = "The minimum for 2026-12-04 is 43.7°F, below the 46°F threshold.";
+  assert.equal(directionIsGrounded("Forecast minimum 43.7°F, below 46°F.", t), true);
+  assert.equal(directionIsGrounded("Forecast maximum 43.7°F, below 46°F.", t), false);
+  assert.equal(directionIsGrounded("Forecast minimum 43.7°F, above 46°F.", t), false);
 });

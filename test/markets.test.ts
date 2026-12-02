@@ -2,7 +2,7 @@ import "./setup.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { parseComparator, parseDateWords, parseTargetInstant, triageReason, type Market } from "../src/markets.ts";
+import { marketComparator, parseComparator, parseDateWords, parseTargetInstant, triageReason, yesLabel, type Market } from "../src/markets.ts";
 
 const markets = JSON.parse(readFileSync(new URL("./fixtures/markets.sample.json", import.meta.url), "utf8")) as Market[];
 const kaub = markets[0];
@@ -39,4 +39,20 @@ test("comparator words", () => {
   assert.equal(parseComparator("17.5 ft or above"), "gte");
   assert.equal(parseComparator("at or below 3"), "lte");
   assert.equal(parseComparator("above 0°C"), "gt");
+});
+
+test("comparator words match whole words only", () => {
+  assert.equal(parseComparator("Will the Hoover dam level change?"), null); // "over" inside "Hoover"
+  assert.equal(parseComparator("Will the low be under 30°F?"), "lt");
+  assert.equal(parseComparator("Will it exceed 20 ft?"), "gt");
+});
+
+test("market comparator reads the whole question and checks the Yes label", () => {
+  // "below" comes before the number; reading only what follows the number would miss it.
+  assert.equal(marketComparator({ question: "Will the low be below 30°F on Dec 4, 2026?" }), "lt");
+  const criteria = '- "Yes, below 85 cm": Wins if … strictly less than 85 cm.\n- "No, 85 cm or above": …';
+  assert.equal(yesLabel(criteria), "below 85 cm");
+  assert.equal(marketComparator({ question: "Will Kaub read below 85 cm?", resolutionCriteria: criteria }), "lt");
+  assert.equal(marketComparator({ question: "Will Kaub read 85 cm or more?", resolutionCriteria: criteria }), null);
+  assert.equal(marketComparator({ question: "Will Kaub read 85 cm?", resolutionCriteria: criteria }), "lt");
 });

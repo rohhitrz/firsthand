@@ -14,6 +14,7 @@ export type LogEvent =
       pYes: number;
       odds: number;
       factKey: string;
+      value?: number | null;
       id: string | null;
       status: string;
       code?: string;

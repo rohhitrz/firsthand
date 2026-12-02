@@ -122,7 +122,7 @@ export function dampedChange(slopePerHour: number, hoursAhead: number, tauHours:
   return slopePerHour * tauHours * (1 - Math.exp(-Math.max(0, hoursAhead) / tauHours));
 }
 
-export const cToF =(c: number): number => (c * 9) / 5 + 32;
+export const cToF = (c: number): number => (c * 9) / 5 + 32;
 export const fToC = (f: number): number => ((f - 32) * 5) / 9;
 
 export const clamp01 = (p: number): number => Math.min(0.99, Math.max(0.01, p));

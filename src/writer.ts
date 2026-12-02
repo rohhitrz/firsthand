@@ -37,6 +37,19 @@ export function numbersIn(text: string): string[] {
   return out;
 }
 
+const DIRECTION_WORDS = /\b(min|minimum|max|maximum|highest|lowest|above|below|under|over|higher|lower|less|more|greater|fewer|exceeds?|at least|at most|or higher|or lower|or above|or below)\b|[≥≤<>]/gi;
+
+/** Comparison and min/max words in `text`, lowercased. */
+export function directionWordsIn(text: string): Set<string> {
+  return new Set([...text.matchAll(DIRECTION_WORDS)].map((m) => m[0].toLowerCase()));
+}
+
+/** True if the draft uses no comparison or min/max word the template does not use (a flipped "below" is a wrong note). */
+export function directionIsGrounded(draft: string, template: string): boolean {
+  const allowed = directionWordsIn(template);
+  return [...directionWordsIn(draft)].every((w) => allowed.has(w));
+}
+
 /** True if the draft quotes no number that the template does not already contain. */
 export function numbersAreGrounded(draft: string, template: string): boolean {
   const allowed = new Set(numbersIn(template));
@@ -80,6 +93,7 @@ export async function writeNote(cfg: Config, market: Market, f: Finding): Promis
     if (!text) return { note: template, by: "template", why: "writer returned no text" };
     if (text.length > MAX_NOTE) return { note: template, by: "template", why: "writer note too long" };
     if (!numbersAreGrounded(text, template)) return { note: template, by: "template", why: "writer added a number" };
+    if (!directionIsGrounded(text, template)) return { note: template, by: "template", why: "writer added a comparison or min/max word" };
     if (/\b(judge|forecaster|you should|conclude)\b/i.test(text)) return { note: template, by: "template", why: "writer addressed the reader" };
     return { note: text, by: "llm" };
   } catch (err) {

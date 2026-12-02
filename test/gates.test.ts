@@ -42,3 +42,16 @@ test("respects entry-state, tier, cap, side, duplicates and spacing", () => {
     false,
   );
 });
+
+test("holds a handler-flagged finding and a repeat whose number barely moved", () => {
+  const held = decide({ ...base, hold: "a trend alone is too weak past 2 days" }, cfg);
+  assert.equal(held.submit, false);
+  assert.ok(held.reasons.includes("a trend alone is too weak past 2 days"));
+
+  const earlier = { side: "no" as const, factKey: "k0", at: "2026-12-01T15:00:00Z", value: 43.7 };
+  const same = decide({ ...base, value: 44.2, minChange: 1, prior: [earlier] }, cfg);
+  assert.equal(same.submit, false);
+  assert.ok(same.reasons.some((r) => r.startsWith("the headline value moved")));
+  const moved = decide({ ...base, value: 42.4, minChange: 1, prior: [earlier] }, cfg);
+  assert.equal(moved.submit, true, moved.reasons.join("; "));
+});

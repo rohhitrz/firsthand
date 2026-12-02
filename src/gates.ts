@@ -4,12 +4,16 @@ export interface PriorSubmission {
   side: "yes" | "no" | null; // null when sent by another agent on the account (side unknown)
   factKey: string | null;
   at: string; // ISO
+  value?: number | null; // the finding's headline number when we sent it
 }
 
 export interface GateInput {
   pYes: number;
   odds: number; // market odds of Yes, 0..1
   factKey: string;
+  value?: number;
+  minChange?: number;
+  hold?: string;
   prior: PriorSubmission[];
   entryState: EntryState | null; // null in a dry run without a key
   tier: string | null;
@@ -51,6 +55,15 @@ export function decide(input: GateInput, cfg: GateConfig): GateDecision {
   if (input.prior.length >= cfg.maxPerMarket) reasons.push(`already ${input.prior.length} submission(s) on this market (max ${cfg.maxPerMarket})`);
   if (input.prior.some((p) => p.side && p.side !== side)) reasons.push(`an earlier submission took the other side`);
   if (input.prior.some((p) => p.factKey === input.factKey)) reasons.push(`this fact (${input.factKey}) was already sent`);
+  if (input.hold) reasons.push(input.hold);
+  // A newer forecast issue is a new factKey, but if its number barely moved it is the same evidence again.
+  const lastValued = [...input.prior]
+    .filter((p) => typeof p.value === "number")
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
+  if (lastValued && input.value !== undefined && input.minChange !== undefined) {
+    const moved = Math.abs(input.value - (lastValued.value as number));
+    if (moved < input.minChange) reasons.push(`the headline value moved ${fmt(moved)} since the last submission (needs ${input.minChange})`);
+  }
   const last = input.prior.map((p) => Date.parse(p.at)).sort((a, b) => b - a)[0];
   const minHours = cfg.minHoursBetween ?? 12;
   if (last !== undefined && (input.now.getTime() - last) / 3_600_000 < minHours) {

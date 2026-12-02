@@ -45,17 +45,21 @@ Add `-- --only <market address or handler>` to `start` or `dry` to work on one m
 | `DELPHI_WALLET_ADDRESS` | Sending feedback. The wallet on your Delphi profile |
 | `ANTHROPIC_API_KEY`, `FIRSTHAND_WRITER_MODEL` | Optional. Rewrites the note for clarity; any number it adds that is not in the working makes it fall back to the template |
 | `FIRSTHAND_MIN_EDGE`, `FIRSTHAND_MIN_CONVICTION`, `FIRSTHAND_MAX_PER_MARKET` | Optional gate settings (defaults 0.12, 0.65, 2) |
+| `DELPHI_EVIDENCE_URL`, `DELPHI_FEEDBACK_URL` | Optional overrides. They must be https on a delphi.fyi host, since the API key is sent there |
 
 Delphi's terms are accepted by the account owner, once, on Delphi. Firsthand never accepts them.
 
 ## How it decides
 
 1. **Triage**: open markets, before the evidence cutoff, odds between 15% and 85%, with a handler.
-2. **Handler**: fetches the primary series and computes P(Yes) with the working shown.
+2. **Handler**: reads the comparison from the whole question and checks it against the "Yes, …"
+   outcome label (it skips the market if they disagree), fetches the primary series and computes
+   P(Yes) with the working shown. Fixed modelling choices are labelled "Model assumption" in the note.
 3. **Gates**: the account can submit on the market (entry-state), the tier is not Restricted,
    |P(Yes) − market odds| ≥ 0.12, max(P, 1 − P) ≥ 0.65, the push goes toward the side we think likely,
    fewer than 2 earlier submissions on the market, same side as any earlier one, a fact not sent before,
-   and 12 hours since the last one.
+   12 hours since the last one, the headline number moved enough since the last one (1°F, 5 cm, 0.5 ft),
+   and the handler did not flag its own evidence as too weak (for example a river trend more than 2 days out).
 4. **Bundle**: note + one link to the primary record + a CSV of the rows (3 items).
 5. **Log**: every API call, source fetch, submission and result goes to `runs/YYYY-MM-DD.jsonl`.
    That log is also what stops it from repeating itself across runs.
@@ -66,7 +70,7 @@ Delphi's terms are accepted by the account owner, once, on Delphi. Firsthand nev
 |---|---|---|
 | `nws-temp` | Central Park daily minimum / maximum temperature (NWS CLI) | api.weather.gov gridded forecast, hourly temperatures over the CLI's local-standard-time day |
 | `pegelonline` | German waterway gauges, e.g. the Rhine at Kaub | PEGELONLINE (WSV) readings; the station's water-level forecast series when published, else a fading 72-hour trend |
-| `nwps` | US river gauges, e.g. the Ohio at Cairo (CIRI2) | NWS National Water Prediction Service stage forecast (api.water.noaa.gov) |
+| `nwps` | US river gauges, e.g. the Ohio at Cairo (CIRI2) | NWS National Water Prediction Service stage forecast (api.water.noaa.gov); one reading when a time is stated, else the day's highest or lowest over the gauge's local standard day |
 | `releases` | Go, Node.js, Kubernetes and Bun release deadlines | The project's release record; Kubernetes' published patch schedule; else the gaps between recent releases in the line |
 
 ## Layout

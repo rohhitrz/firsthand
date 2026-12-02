@@ -1,6 +1,6 @@
 import { CMP_WORDS, cToF, horizonSd, probReported, round, type Cmp } from "../calc.ts";
 import { fetchJson } from "../http.ts";
-import { parseComparator, parseDateWords, type Market } from "../markets.ts";
+import { marketComparator, parseDateWords, type Market } from "../markets.ts";
 import type { Finding, Handler } from "./types.ts";
 
 /** A normal tail is too sure of itself for weather; never claim more than 97/3. */
@@ -36,7 +36,9 @@ export interface TempParams {
   date: { y: number; m: number; d: number };
 }
 
-export function matchTemp(question: string): TempParams | null {
+export function matchTemp(m: string | Pick<Market, "question" | "resolutionCriteria">): TempParams | null {
+  const market = typeof m === "string" ? { question: m } : m;
+  const question = market.question;
   const q = question.toLowerCase();
   if (!/temperature/.test(q)) return null;
   const key = Object.keys(PLACES).find((k) => q.includes(k));
@@ -46,7 +48,8 @@ export function matchTemp(question: string): TempParams | null {
   const t = /(-?\d+(?:\.\d+)?)\s*°\s*F/i.exec(question);
   const date = parseDateWords(question);
   if (!t || !date) return null;
-  const cmp = parseComparator(question.slice(t.index));
+  // The whole question, cross-checked against the "Yes, …" outcome label; skip if they disagree.
+  const cmp = marketComparator(market);
   if (!cmp) return null;
   return { place: PLACES[key], kind, cmp, thresholdF: Number(t[1]), date };
 }
@@ -91,10 +94,10 @@ export interface DayExtreme {
   rows: { t: Date; c: number; f: number }[];
 }
 
-/** Min or max of hourly °C values inside [start, end], returned in °F. */
+/** Min or max of hourly °C values inside [start, end), returned in °F. The next midnight belongs to the next day. */
 export function dayExtreme(hourly: { t: Date; value: number }[], start: Date, end: Date, kind: "min" | "max"): DayExtreme | null {
   const rows = hourly
-    .filter((p) => p.t.getTime() >= start.getTime() && p.t.getTime() <= end.getTime())
+    .filter((p) => p.t.getTime() >= start.getTime() && p.t.getTime() < end.getTime())
     .map((p) => ({ t: p.t, c: p.value, f: cToF(p.value) }));
   if (rows.length < 20) return null; // the grid must cover nearly the whole day
   let best = rows[0];
@@ -136,7 +139,7 @@ export function tempModel(p: TempParams, gridExtremeF: number, at: Date, now: Da
 
 export const nwsTemp: Handler<TempParams> = {
   name: "nws-temp",
-  match: (m: Market) => matchTemp(m.question),
+  match: (m: Market) => matchTemp(m),
   async run(market, p, now): Promise<Finding> {
     const headers = { Accept: "application/geo+json" };
     const pointsUrl = `https://api.weather.gov/points/${p.place.lat},${p.place.lon}`;
@@ -164,9 +167,9 @@ export const nwsTemp: Handler<TempParams> = {
     ];
     const working = [
       `Window: the CLI calendar day ${dayLabel}, midnight to midnight local standard time (${tz}) = ${start.toISOString()} to ${end.toISOString()}; ${ext.hours} hourly grid values.`,
-      `Grid ${word}: ${round(ext.valueF, 2)}°F. Hourly values miss the extreme between hours, so the expected true ${word} is ${p.kind === "min" ? "lower" : "higher"} by ${EXTREME_BIAS_F}°F: ${round(model.meanF, 2)}°F.`,
-      `Forecast error spread at ${round(model.leadDays, 2)} days lead: sd = 1.8 + 0.6 × lead = ${round(model.sdF, 2)}°F (normal).`,
-      `P(reported ${word} ${CMP_WORDS[p.cmp]} ${p.thresholdF}°F) = P(true ${word} ${p.cmp === "gte" || p.cmp === "gt" ? "≥" : "<"} ${cut}°F) = ${round(model.pYes * 100)}%${model.pYes === P_FLOOR || model.pYes === 1 - P_FLOOR ? " (capped; the normal tail alone is more extreme)" : ""}.`,
+      `Grid ${word}: ${round(ext.valueF, 2)}°F. Model assumption: hourly values miss the extreme between hours, so the expected true ${word} is ${p.kind === "min" ? "lower" : "higher"} by ${EXTREME_BIAS_F}°F: ${round(model.meanF, 2)}°F.`,
+      `Model assumption: forecast error is normal with sd = 1.8 + 0.6 × lead; at ${round(model.leadDays, 2)} days lead that is ${round(model.sdF, 2)}°F.`,
+      `P(reported ${word} ${CMP_WORDS[p.cmp]} ${p.thresholdF}°F) = P(true ${word} ${p.cmp === "gte" || p.cmp === "gt" ? "≥" : "<"} ${cut}°F) = ${round(model.pYes * 100)}%${model.pYes === P_FLOOR || model.pYes === 1 - P_FLOOR ? ` (model assumption: capped at ${P_FLOOR * 100}–${100 - P_FLOOR * 100}%; the normal tail alone is more extreme)` : ""}.`,
     ];
     const csv = [
       "valid_time_utc,local_standard_time,temp_c,temp_f",
@@ -185,6 +188,8 @@ export const nwsTemp: Handler<TempParams> = {
       csv,
       csvName: `nws-grid-${p.place.cli.toLowerCase()}-${dayLabel}.csv`,
       factKey: `nws-grid:${points.properties.gridId}/${points.properties.gridX},${points.properties.gridY}:${issued}:${dayLabel}:${p.kind}`,
+      value: round(ext.valueF, 1),
+      minChange: 1,
     };
   },
 };

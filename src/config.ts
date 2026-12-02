@@ -30,6 +30,24 @@ function num(name: string, fallback: number): number {
   return n;
 }
 
+/**
+ * The API key goes to these URLs, so an override must stay on https and a delphi.fyi host.
+ * A typo or a planted .env line cannot send the key anywhere else.
+ */
+export function delphiUrl(name: string, value: string): string {
+  let u: URL;
+  try {
+    u = new URL(value);
+  } catch {
+    throw new Error(`${name} is not a URL: "${value}"`);
+  }
+  const host = u.hostname.toLowerCase();
+  if (u.protocol !== "https:" || u.username || u.password || u.port || !(host === "delphi.fyi" || host.endsWith(".delphi.fyi"))) {
+    throw new Error(`${name} must be an https URL on delphi.fyi, got "${value}"`);
+  }
+  return value.replace(/\/+$/, "");
+}
+
 let loaded = false;
 
 /** Reads .env (if present) once, then builds the config. Never prints secrets. */
@@ -39,8 +57,8 @@ export function loadConfig(envFile = ".env"): Config {
     loaded = true;
   }
   const cfg: Config = {
-    evidenceUrl: (str("DELPHI_EVIDENCE_URL") ?? "https://delphi.fyi/v1").replace(/\/+$/, ""),
-    feedbackUrl: (str("DELPHI_FEEDBACK_URL") ?? "https://feedback.delphi.fyi").replace(/\/+$/, ""),
+    evidenceUrl: delphiUrl("DELPHI_EVIDENCE_URL", str("DELPHI_EVIDENCE_URL") ?? "https://delphi.fyi/v1"),
+    feedbackUrl: delphiUrl("DELPHI_FEEDBACK_URL", str("DELPHI_FEEDBACK_URL") ?? "https://feedback.delphi.fyi"),
     marketsUrl: str("DELPHI_MARKETS_URL") ?? "https://competition.delphi.fyi/markets.json",
     apiKey: str("DELPHI_API_ACCESS_KEY"),
     wallet: str("DELPHI_WALLET_ADDRESS"),

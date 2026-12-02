@@ -31,6 +31,9 @@ test("matches the Central Park minimum-temperature market", () => {
 test("does not match other questions", () => {
   assert.equal(matchTemp("Will Warsaw's temperature be above 0°C at 12:00 UTC on Dec 9, 2026?"), null);
   assert.equal(matchTemp("Will Central Park get 2 inches of snow on Dec 4, 2026?"), null);
+  // The Yes label disagrees with the question: skip rather than guess.
+  assert.equal(matchTemp({ ...centralPark, resolutionCriteria: '- "Yes, below 46°F": Wins if …' }), null);
+  assert.equal(matchTemp("Will Central Park's minimum temperature on Dec 4, 2026 be below 30°F?")?.cmp, "lt");
 });
 
 test("durations and hourly expansion", () => {
@@ -76,7 +79,8 @@ test("day minimum over the CLI window", () => {
   const w = cliDayWindow({ y: 2026, m: 11, d: 4 }, -5);
   const ext = dayExtreme(expandHourly(grid()), w.start, w.end, "min");
   assert.ok(ext);
-  assert.equal(ext.hours, 25);
+  assert.equal(ext.hours, 24); // [start, end): the next local midnight belongs to the next CLI day
+  assert.ok(ext.rows.every((r) => r.t.getTime() < w.end.getTime()));
   assert.equal(ext.at.toISOString(), "2026-12-04T11:00:00.000Z");
   assert.ok(Math.abs(ext.valueF - (6.5 * 9) / 5 - 32) < 1e-9); // 6.5°C = 43.7°F
   assert.equal(dayExtreme(expandHourly(grid()), new Date("2026-12-09T05:00:00Z"), new Date("2026-12-10T05:00:00Z"), "min"), null);
@@ -118,6 +122,9 @@ test("handler end to end with stubbed NWS responses", async () => {
   assert.equal(f.sources[0].publishedAt, "2026-12-02T14:01:22+00:00");
   assert.match(f.facts[0], /43\.7°F/);
   assert.match(f.facts[1], /45\.5°F/);
-  assert.equal(f.csv.split("\n").length, 26);
+  assert.equal(f.csv.split("\n").length, 25);
+  assert.equal(f.value, 43.7);
+  assert.equal(f.minChange, 1);
+  assert.ok(f.working.some((l) => /^Model assumption: forecast error/.test(l)));
   assert.equal(f.factKey, "nws-grid:OKX/33,37:2026-12-02T14:01:22+00:00:2026-12-04:min");
 });

@@ -85,7 +85,18 @@ export async function runOnce(cfg: Config, opts: RunOptions): Promise<void> {
     }
 
     const gate = decide(
-      { pYes: finding.pYes, odds: m.odds.yes, factKey: finding.factKey, prior, entryState: entry, tier, now },
+      {
+        pYes: finding.pYes,
+        odds: m.odds.yes,
+        factKey: finding.factKey,
+        value: finding.value,
+        minChange: finding.minChange,
+        hold: finding.hold,
+        prior,
+        entryState: entry,
+        tier,
+        now,
+      },
       { minEdge: cfg.minEdge, minConviction: cfg.minConviction, maxPerMarket: cfg.maxPerMarket },
     );
     say(`  model P(Yes) ${(finding.pYes * 100).toFixed(1)}% vs market ${(m.odds.yes * 100).toFixed(1)}% → edge ${(gate.edge * 100).toFixed(1)} pts, side ${gate.side}`);
@@ -107,15 +118,15 @@ export async function runOnce(cfg: Config, opts: RunOptions): Promise<void> {
     if (opts.dry) {
       say(`  WOULD SUBMIT (${written.by} note, ${written.note.length} chars, link ${bundle.links[0]}, file ${finding.csvName}):`);
       say(indent(written.note));
-      log({ type: "submission", market: m.address, handler: h.handler.name, side: gate.side, pYes: finding.pYes, odds: m.odds.yes, factKey: finding.factKey, id: null, status: "dry", dry: true });
+      log({ type: "submission", market: m.address, handler: h.handler.name, side: gate.side, pYes: finding.pYes, odds: m.odds.yes, factKey: finding.factKey, value: finding.value ?? null, id: null, status: "dry", dry: true });
       continue;
     }
 
     try {
-      const r = await client!.submit(bundle);
+      const r = await client!.submit(bundle, DelphiClient.idempotencyKey(m.address, finding.factKey));
       const status = r.data.status;
       say(`  submitted: ${r.data.id} (${status}${r.data.code ? `, ${r.data.code}` : ""})`);
-      log({ type: "submission", market: m.address, handler: h.handler.name, side: gate.side, pYes: finding.pYes, odds: m.odds.yes, factKey: finding.factKey, id: r.data.id, status, code: r.data.code, dry: false });
+      log({ type: "submission", market: m.address, handler: h.handler.name, side: gate.side, pYes: finding.pYes, odds: m.odds.yes, factKey: finding.factKey, value: finding.value ?? null, id: r.data.id, status, code: r.data.code, dry: false });
       if (status === "rejected") {
         queueFeedback({
           key: `rejected:${r.data.id}`,
@@ -157,7 +168,7 @@ async function preflight(client: DelphiClient): Promise<{ ok: boolean; tier: str
 function priorFromLog(events: ReturnType<typeof readLog>, market: string): PriorSubmission[] {
   return liveSubmissions(events)
     .filter((s) => s.market === market && s.status !== "rejected")
-    .map((s) => ({ side: s.side, factKey: s.factKey, at: s.ts, id: s.id }) as PriorSubmission & { id: string | null });
+    .map((s) => ({ side: s.side, factKey: s.factKey, value: s.value ?? null, at: s.ts, id: s.id }) as PriorSubmission & { id: string | null });
 }
 
 /** Adds submissions the API knows about that our log does not (e.g. sent by another agent). */

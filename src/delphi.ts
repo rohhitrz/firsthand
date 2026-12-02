@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Config } from "./config.ts";
 import { USER_AGENT } from "./http.ts";
 import { log } from "./log.ts";
@@ -170,6 +170,15 @@ export class DelphiClient {
   async submission(id: string): Promise<{ data: Submission; retryAfter: number | null }> {
     const r = await this.call<Submission>("GET", `/submissions/${encodeURIComponent(id)}`);
     return { data: r.data, retryAfter: r.retryAfter };
+  }
+
+  /**
+   * A stable Idempotency-Key for one fact on one market. If a run dies after the POST but before
+   * the log line, the next run (even with a rewritten note) sends the same key, and Delphi returns
+   * the first submission instead of making a second one.
+   */
+  static idempotencyKey(marketAddress: string, factKey: string): string {
+    return createHash("sha256").update(`${marketAddress.toLowerCase()}\n${factKey}`).digest("hex");
   }
 
   /** POST /submissions. Returns the queued or rejected submission. Never retried automatically. */

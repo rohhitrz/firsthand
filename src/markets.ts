@@ -91,12 +91,30 @@ export function parseTargetInstant(question: string, defaultMinutes = 12 * 60): 
 
 export type Comparator = "gte" | "gt" | "lte" | "lt";
 
-/** Reads the comparison words that follow or precede a number in a question. */
+/** Reads comparison words in a question or outcome label (whole words only). */
 export function parseComparator(text: string): Comparator | null {
   const t = text.toLowerCase();
-  if (/(or higher|or above|or more|at least|or greater|≥|>=)/.test(t)) return "gte";
-  if (/(or lower|or below|or less|at most|≤|<=)/.test(t)) return "lte";
-  if (/(strictly )?(below|under|less than|lower than)/.test(t)) return "lt";
-  if (/(above|over|more than|greater than|higher than|exceed)/.test(t)) return "gt";
+  if (/\b(or higher|or above|or more|or greater|at least|no less than)\b|≥|>=/.test(t)) return "gte";
+  if (/\b(or lower|or below|or less|at most|no more than)\b|≤|<=/.test(t)) return "lte";
+  if (/\b(below|under|less than|lower than|fewer than)\b/.test(t)) return "lt";
+  if (/\b(above|over|more than|greater than|higher than|exceeds?|exceeding)\b/.test(t)) return "gt";
   return null;
+}
+
+/** The text of the Yes outcome in the resolution criteria, e.g. `Yes, below 85 cm`. */
+export function yesLabel(criteria: string | undefined): string | null {
+  const m = /["“]Yes,\s*([^"”]+)["”]/i.exec(criteria ?? "");
+  return m ? m[1].trim() : null;
+}
+
+/**
+ * The market's comparison, from the Yes outcome label when there is one, else the question.
+ * Returns null when the two disagree, so a handler skips rather than guess.
+ */
+export function marketComparator(m: { question: string; resolutionCriteria?: string }): Comparator | null {
+  const fromQuestion = parseComparator(m.question);
+  const label = yesLabel(m.resolutionCriteria);
+  const fromLabel = label ? parseComparator(label) : null;
+  if (fromLabel && fromQuestion && fromLabel !== fromQuestion) return null;
+  return fromLabel ?? fromQuestion;
 }

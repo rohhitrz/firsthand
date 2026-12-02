@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
 import { dampedChange, valueAt } from "../src/calc.ts";
 import { findHandler } from "../src/handlers/index.ts";
-import { matchNwps, nwps, nwpsModel, seriesPoints } from "../src/handlers/nwps.ts";
+import { matchNwps, nwps, nwpsMode, nwpsModel, seriesPoints } from "../src/handlers/nwps.ts";
 import { hourlyTail, matchPegel, pegelModel, pegelonline, toPoints } from "../src/handlers/pegelonline.ts";
 import type { Market } from "../src/markets.ts";
 
@@ -95,11 +95,42 @@ test("pegelonline handler end to end (no forecast series)", async () => {
   assert.match(f.facts[1], /-2 cm per day/);
   assert.equal(f.factKey, "pegel:1d26e504-7f9e-480a-b52c-5932be6549ab:trend:2026-12-02T14");
   assert.ok(f.csv.startsWith("series,time_utc,value_cm\nobserved,"));
+  assert.match(f.sources[0].url, /W\/measurements\.json\?start=P3D$/);
+  // 5 days out with only a trend: held, not sent.
+  assert.match(f.hold ?? "", /too weak past 2 days/);
+});
+
+test("pegelonline uses only the exact WV forecast series, and survives a broken station lookup", async () => {
+  const seen: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    seen.push(url);
+    if (url.includes("/W/measurements.json")) return new Response(JSON.stringify(kaubReadings()));
+    if (url.includes("includeTimeseries")) return new Response(JSON.stringify({ timeseries: [{ shortname: "W" }, { shortname: "WV_UG" }, { shortname: "WVE" }] }));
+    return new Response("[]", { status: 404 });
+  }) as typeof fetch;
+  const f = await pegelonline.run(kaub, matchPegel(kaub)!, now);
+  assert.match(f.factKey, /:trend:/);
+  assert.ok(!seen.some((u) => /WV_UG|WVE/.test(u)), "estimate/ensemble series must not be read");
+
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes("/W/measurements.json")) return new Response(JSON.stringify(kaubReadings()));
+    return new Response("<html>not json</html>"); // 200 with a body that is not JSON
+  }) as typeof fetch;
+  const g = await pegelonline.run(kaub, matchPegel(kaub)!, now);
+  assert.match(g.factKey, /:trend:/);
+});
+
+test("pegelonline needs PEGELONLINE in the sources before it trusts a gauge name", () => {
+  assert.equal(matchPegel({ ...kaub, dataSources: ["https://example.com/rhine"] }), null);
+  const flipped = { ...kaub, resolutionCriteria: '- "Yes, 85 cm or above": Wins if the reading is 85 cm or greater.' };
+  assert.equal(matchPegel(flipped), null);
 });
 
 // ---------- NWPS ----------
 
-const cairo: Pick<Market, "question" | "dataSources"> = {
+const cairo: Pick<Market, "question" | "dataSources"> & { resolutionCriteria?: string } = {
   question: "Will the Ohio River at Cairo, IL (CIRI2) reach a stage of 17.5 ft or higher on Dec 8, 2026?",
   dataSources: ["https://water.noaa.gov/gauges/ciri2"],
 };
@@ -110,12 +141,33 @@ test("matches an NWPS gauge from the question and source", () => {
   assert.equal(p.lid, "CIRI2");
   assert.equal(p.cmp, "gte");
   assert.equal(p.thresholdFt, 17.5);
-  assert.equal(p.mode, "at");
-  assert.equal(p.target.toISOString(), "2026-12-08T12:00:00.000Z");
+  // "reach … on Dec 8" is the day's highest stage, over Cairo's local standard day (UTC-6).
+  assert.equal(p.mode, "max");
+  assert.equal(p.target.toISOString(), "2026-12-08T06:00:00.000Z");
   const crest = matchNwps({ ...cairo, question: "Will the Ohio River at Cairo crest at 17.5 ft or higher on Dec 8, 2026?" });
   assert.equal(crest?.mode, "max");
-  assert.equal(crest?.target.toISOString(), "2026-12-08T00:00:00.000Z");
+  const utcDay = matchNwps({ ...cairo, question: "Will the Ohio River at Cairo reach 17.5 ft or higher on Dec 8, 2026 (UTC)?" });
+  assert.equal(utcDay?.target.toISOString(), "2026-12-08T00:00:00.000Z");
+  const at = matchNwps({ ...cairo, question: "Will the Ohio River at Cairo be at 17.5 ft or higher at 12:00 UTC on Dec 8, 2026?" });
+  assert.equal(at?.mode, "at");
+  assert.equal(at?.target.toISOString(), "2026-12-08T12:00:00.000Z");
   assert.equal(matchNwps(kaub), null);
+});
+
+test("NWPS reads the mode from the resolution criteria and skips when unclear", () => {
+  const q = "Will the Ohio River at Cairo be 17.5 ft or higher on Dec 8, 2026?";
+  assert.equal(nwpsMode({ ...cairo, question: q }), null);
+  assert.equal(matchNwps({ ...cairo, question: q }), null);
+  const fromCriteria = { ...cairo, question: q, resolutionCriteria: '- "Yes, 17.5 ft or higher": Wins if the stage at Cairo reaches 17.5 ft at any time on December 8.' };
+  assert.equal(matchNwps(fromCriteria)?.mode, "max");
+  const atCriteria = { ...cairo, question: q, resolutionCriteria: '- "Yes, 17.5 ft or higher": Wins if the observed stage at 18:00 UTC on December 8 is 17.5 ft or more.' };
+  assert.deepEqual(nwpsMode(atCriteria), { mode: "at", minutes: 18 * 60 });
+});
+
+test("NWPS needs the gauge in the sources, and the label to agree", () => {
+  assert.equal(matchNwps({ ...cairo, dataSources: ["https://example.com/river-news"] }), null);
+  const flipped = { ...cairo, resolutionCriteria: '- "Yes, below 17.5 ft": Wins if the highest stage is below 17.5 ft.' };
+  assert.equal(matchNwps(flipped), null);
 });
 
 function cairoForecast() {
@@ -128,7 +180,7 @@ function cairoForecast() {
 }
 
 test("NWPS model reads the forecast and widens past its end", () => {
-  const p = matchNwps(cairo)!;
+  const p = { ...matchNwps(cairo)!, mode: "at" as const, target: new Date("2026-12-08T12:00:00Z") };
   const fc = seriesPoints(cairoForecast());
   const m = nwpsModel(p, fc, now);
   assert.equal(m.beyondForecast, false);
@@ -136,6 +188,9 @@ test("NWPS model reads the forecast and widens past its end", () => {
   const late = nwpsModel({ ...p, target: new Date("2026-12-10T12:00:00Z") }, fc, now);
   assert.equal(late.beyondForecast, true);
   assert.ok(late.sdFt > m.sdFt);
+  assert.equal(late.hold, undefined); // 1.75 days past the end
+  const tooLate = nwpsModel({ ...p, target: new Date("2026-12-12T12:00:00Z") }, fc, now);
+  assert.match(tooLate.hold ?? "", /past the end of the official forecast/);
   assert.deepEqual(seriesPoints([{ validTime: "2026-12-02T00:00:00Z", primary: -999 }]), []);
 });
 
@@ -155,6 +210,9 @@ test("nwps handler end to end", async () => {
   const f = await nwps.run(cairo as Market, matchNwps(cairo)!, now);
   assert.match(f.facts[0], /issued 2026-12-02T14:00:00Z/);
   assert.match(f.facts[1], /Latest observed stage: 15.1 ft/);
-  assert.equal(f.factKey, "nwps:CIRI2:2026-12-02T14:00:00Z:at:2026-12-08");
+  assert.equal(f.factKey, "nwps:CIRI2:2026-12-02T14:00:00Z:max:2026-12-08");
+  assert.match(f.facts[0], /highest stage on 2026-12-08, counted UTC-6 \(local standard time\)/);
+  assert.equal(f.value, 18); // the highest forecast point inside 06:00Z Dec 8 to 06:00Z Dec 9
+  assert.equal(f.minChange, 0.5);
   assert.ok(f.pYes > 0.5 && f.pYes < 0.7, `p ${f.pYes}`);
 });

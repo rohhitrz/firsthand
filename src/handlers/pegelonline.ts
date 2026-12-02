@@ -1,6 +1,7 @@
 import { CMP_WORDS, dampedChange, horizonSd, linearFit, probReported, round, valueAt, type Cmp, type Point } from "../calc.ts";
-import { fetchJson, HttpError } from "../http.ts";
-import { parseComparator, parseTargetInstant, type Market } from "../markets.ts";
+import { fetchJson } from "../http.ts";
+import { log } from "../log.ts";
+import { marketComparator, parseTargetInstant, type Market } from "../markets.ts";
 import type { Finding, Handler } from "./types.ts";
 
 /**
@@ -12,6 +13,10 @@ import type { Finding, Handler } from "./types.ts";
 const API = "https://pegelonline.wsv.de/webservices/rest-api/v2";
 const P_FLOOR = 0.03;
 const TREND_TAU_HOURS = 36;
+/** A straight-line trend is weak evidence far out; past this many days without a forecast we hold. */
+export const TREND_MAX_DAYS = 2;
+/** The station's official water-level forecast series. Estimate and ensemble bands (e.g. "WV_UG") are not used. */
+const FORECAST_SHORTNAME = "WV";
 
 const KNOWN: Record<string, { uuid: string; name: string }> = {
   kaub: { uuid: "1d26e504-7f9e-480a-b52c-5932be6549ab", name: "KAUB" },
@@ -25,16 +30,18 @@ export interface PegelParams {
   target: Date;
 }
 
-export function matchPegel(m: Pick<Market, "question" | "dataSources">): PegelParams | null {
+export function matchPegel(m: Pick<Market, "question" | "dataSources"> & { resolutionCriteria?: string }): PegelParams | null {
   const fromSource = m.dataSources.map((u) => /pegelonline\.wsv\.de\/.*stations\/([0-9a-f-]{36})\//i.exec(u)?.[1]).find(Boolean);
   const q = m.question.toLowerCase();
-  const knownKey = Object.keys(KNOWN).find((k) => q.includes(k));
+  // A gauge name alone is not enough: the market must also list PEGELONLINE as its source.
+  const listsPegel = m.dataSources.some((u) => /pegelonline\.wsv\.de/i.test(u));
+  const knownKey = listsPegel ? Object.keys(KNOWN).find((k) => new RegExp(`\\b${k}\\b`).test(q)) : undefined;
   const uuid = fromSource ?? (knownKey ? KNOWN[knownKey].uuid : undefined);
   if (!uuid) return null;
   const t = /(\d+(?:\.\d+)?)\s*cm\b/i.exec(m.question);
   const target = parseTargetInstant(m.question);
   if (!t || !target) return null;
-  const cmp = parseComparator(m.question.slice(Math.max(0, t.index - 30)));
+  const cmp = marketComparator(m);
   if (!cmp) return null;
   return { uuid, name: knownKey ? KNOWN[knownKey].name : uuid, cmp, thresholdCm: Number(t[1]), target };
 }
@@ -66,6 +73,7 @@ export interface PegelModel {
   leadDays: number;
   slopePerDay?: number;
   pYes: number;
+  hold?: string;
 }
 
 /** P(Yes) from readings and, when available, the official forecast series. */
@@ -96,9 +104,11 @@ export function pegelModel(p: PegelParams, readings: Point[], forecast: Point[] 
     meanCm = latest.v + dampedChange(fit.slope, hoursAhead, TREND_TAU_HOURS);
     sdCm = horizonSd(3, 3, Math.max(0, hoursAhead / 24)) + fit.residualSd;
   }
+  const trendDays = method === "trend" ? Math.max(0, hoursAhead / 24) : 0;
   const raw = probReported(p.cmp, p.thresholdCm, meanCm, sdCm, 1);
   const pYes = Math.min(1 - P_FLOOR, Math.max(P_FLOOR, raw));
-  return { method, latest, meanCm, sdCm, leadDays, slopePerDay, pYes };
+  const hold = method === "trend" && trendDays > TREND_MAX_DAYS ? `no official forecast and the target is ${round(trendDays, 1)} days out; a trend alone is too weak past ${TREND_MAX_DAYS} days` : undefined;
+  return { method, latest, meanCm, sdCm, leadDays, slopePerDay, pYes, hold };
 }
 
 interface StationTimeseries {
@@ -114,22 +124,27 @@ export const pegelonline: Handler<PegelParams> = {
     const readings = toPoints(await fetchJson<Measurement[]>(wUrl));
     if (readings.length < 12) throw new Error(`Only ${readings.length} readings from ${wUrl}`);
 
-    // The official forecast series, where the station has one (shortname starting with "WV").
+    // The official forecast series, where the station has one (shortname exactly "WV").
     let forecast: Point[] | null = null;
     let forecastUrl: string | null = null;
+    let forecastNote = "station lists no WV forecast series";
     try {
       const station = await fetchJson<{ timeseries?: StationTimeseries[] }>(`${API}/stations/${p.uuid}.json?includeTimeseries=true`);
-      const ts = station.timeseries?.find((t) => /^WV/i.test(t.shortname));
+      const ts = station.timeseries?.find((t) => t.shortname.toUpperCase() === FORECAST_SHORTNAME);
       if (ts) {
         forecastUrl = `${API}/stations/${p.uuid}/${ts.shortname}/measurements.json`;
         const f = toPoints(await fetchJson<Measurement[]>(forecastUrl));
         forecast = f.length ? f : null;
+        forecastNote = f.length ? `forecast ${forecastUrl}` : "WV series was empty";
       }
     } catch (err) {
-      if (!(err instanceof HttpError)) throw err;
+      // Any failure here (network, bad JSON, odd shape) falls back to the trend of the readings.
+      forecast = null;
+      forecastNote = `forecast lookup failed: ${String(err).slice(0, 160)}`;
     }
     const retrievedAt = new Date().toISOString();
     const m = pegelModel(p, readings, forecast, now);
+    log({ type: "note", message: `pegelonline ${p.name} ${market.address}: method ${m.method} (${forecastNote})` });
 
     const latestTs = m.latest.t.toISOString();
     const target = p.target.toISOString();
@@ -149,9 +164,9 @@ export const pegelonline: Handler<PegelParams> = {
         ? `Expected level: the forecast value at ${target}, ${round(m.meanCm, 1)} cm.`
         : `Expected level: ${m.latest.v} + slope × τ × (1 − e^(−h/τ)) with slope ${round((m.slopePerDay ?? 0) / 24, 3)} cm/h, h = ${round((p.target.getTime() - m.latest.t.getTime()) / 3_600_000, 1)} h, τ = ${TREND_TAU_HOURS} h → ${round(m.meanCm, 1)} cm.`,
       m.method === "forecast"
-        ? `Spread at ${round(m.leadDays, 2)} days lead: sd = 3 + 2 × lead = ${round(m.sdCm, 1)} cm (normal).`
-        : `Spread over ${round((p.target.getTime() - m.latest.t.getTime()) / 86_400_000, 2)} days: sd = 3 + 3 × days + fit residual = ${round(m.sdCm, 1)} cm (normal).`,
-      `P(${CMP_WORDS[p.cmp]} ${p.thresholdCm} cm) = ${round(m.pYes * 100)}%.`,
+        ? `Model assumption: forecast error is normal with sd = 3 + 2 × lead; at ${round(m.leadDays, 2)} days lead that is ${round(m.sdCm, 1)} cm.`
+        : `Model assumption: trend error is normal with sd = 3 + 3 × days + fit residual; over ${round((p.target.getTime() - m.latest.t.getTime()) / 86_400_000, 2)} days that is ${round(m.sdCm, 1)} cm.`,
+      `P(${CMP_WORDS[p.cmp]} ${p.thresholdCm} cm) = ${round(m.pYes * 100)}%${m.pYes === P_FLOOR || m.pYes === 1 - P_FLOOR ? ` (model assumption: capped at ${P_FLOOR * 100}–${100 - P_FLOOR * 100}%)` : ""}.`,
     ];
     const csv = [
       "series,time_utc,value_cm",
@@ -159,7 +174,8 @@ export const pegelonline: Handler<PegelParams> = {
       ...(forecast ?? []).map((x) => `forecast,${x.t.toISOString()},${x.v}`),
     ].join("\n");
 
-    const primaryUrl = m.method === "forecast" && forecastUrl ? forecastUrl : `${API}/stations/${p.uuid}/W/measurements.json`;
+    // ?start=P3D so the link opens on the readings the note talks about, not the default last day.
+    const primaryUrl = m.method === "forecast" && forecastUrl ? forecastUrl : `${API}/stations/${p.uuid}/W/measurements.json?start=P3D`;
     return {
       pYes: m.pYes,
       facts,
@@ -171,6 +187,9 @@ export const pegelonline: Handler<PegelParams> = {
       csv,
       csvName: `pegelonline-${p.name.toLowerCase()}-${latestTs.slice(0, 13)}.csv`,
       factKey: `pegel:${p.uuid}:${m.method}:${latestTs.slice(0, 13)}`,
+      value: round(m.meanCm, 1),
+      minChange: 5,
+      hold: m.hold,
     };
   },
 };
