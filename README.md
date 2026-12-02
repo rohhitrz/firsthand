@@ -126,6 +126,7 @@ All three are in `.gitignore`.
 | `releases` | Go, Node.js, Kubernetes and Bun release deadlines | The project's release record; Kubernetes' published patch schedule; else the gaps between recent releases in the line |
 | `statcan-lfs` | Canada's monthly unemployment rate (Labour Force Survey) against a threshold | Statistics Canada WDS, table 14-10-0287 (vector 2062815); the published value once out, else the last 10 years of month-to-month changes applied to the latest month |
 | `f1-standings` | Formula 1 head-to-head in the drivers' or constructors' standings | Jolpica F1 API (Ergast results database): current points and wins, then each remaining race replayed as one of the last 12 rounds |
+| `ibge-ipca` | Brazil's monthly IPCA change against a threshold | IBGE SIDRA tables 7060 (IPCA) and 7062 (IPCA-15); the month's IPCA fitted on its IPCA-15 and the previous IPCA over five years |
 
 ## Layout
 

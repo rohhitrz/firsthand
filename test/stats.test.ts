@@ -2,6 +2,7 @@ import "./setup.ts";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { findHandler } from "../src/handlers/index.ts";
+import { round } from "../src/calc.ts";
 import { lfsModel, matchLfs, parseWds, statcanLfs, VECTOR, type MonthValue } from "../src/handlers/statcan-lfs.ts";
 import type { Market } from "../src/markets.ts";
 
@@ -168,4 +169,61 @@ test("F1 handler end to end with one Grand Prix left", async () => {
   assert.ok(f.working.some((l) => l.startsWith("Model assumption")));
 
   await assert.rejects(f1Standings.run(f1q, matchF1(f1q)!, new Date("2026-12-06T14:00:00Z")), /has started/);
+});
+
+// ---------- IBGE IPCA ----------
+
+import { fitIpca, ibgeIpca, matchIpca, parseSidra } from "../src/handlers/ibge-ipca.ts";
+
+const ipcaQ = market("Will IBGE report Brazil's Nov 2026 IPCA monthly change at ≥0.35% (2 decimals) in its Dec 11, 2026 release?", {
+  evidenceCutoffAt: "2026-12-10T12:00:00Z",
+});
+
+test("matches the IPCA market and not IPCA-15", () => {
+  assert.deepEqual(matchIpca(ipcaQ), { cmp: "gte", threshold: 0.35, month: "2026-11" });
+  assert.equal(findHandler(ipcaQ)?.handler.name, "ibge-ipca");
+  assert.equal(matchIpca(market("Will IBGE report Brazil's Nov 2026 IPCA-15 monthly change at ≥0.30%?")), null);
+});
+
+/** SIDRA-shaped rows: header first, month in D3. */
+function sidra(rows: { month: string; v: number | string }[]) {
+  return [
+    { NC: "Nível Territorial (Código)", V: "Valor", D1C: "Brasil (Código)", D2C: "Variável (Código)", D3C: "Mês (Código)", D3N: "Mês", D4C: "Geral, grupo (Código)" },
+    ...rows.map((r) => ({ NC: "1", V: String(r.v), D1C: "1", D2C: "63", D3C: r.month.replace("-", ""), D3N: r.month, D4C: "7169" })),
+  ];
+}
+
+function months(n: number, end = "2026-10"): string[] {
+  const [y, m] = end.split("-").map(Number);
+  return Array.from({ length: n }, (_, i) => new Date(Date.UTC(y, m - 1 - (n - 1 - i), 1)).toISOString().slice(0, 7));
+}
+
+test("SIDRA parse, fit and end to end", async () => {
+  assert.deepEqual(parseSidra(sidra([{ month: "2026-02", v: "0.5" }, { month: "2026-01", v: "..." }, { month: "2025-12", v: 0.2 }])), [
+    { month: "2025-12", value: 0.2 },
+    { month: "2026-02", value: 0.5 },
+  ]);
+  // IPCA-15 is the mean of this and last month's IPCA plus a little noise.
+  const ms = months(72);
+  const ipca = ms.map((m, i) => ({ month: m, v: round(0.3 + 0.2 * Math.sin(i / 3), 2) }));
+  const ipca15 = ms.map((m, i) => ({ month: m, v: round((ipca[i].v + (ipca[i - 1]?.v ?? 0.3)) / 2 + (i % 3 - 1) * 0.02, 2) }));
+  ipca15.push({ month: "2026-11", v: 0.4 });
+  const rows = ms.slice(1).map((m, i) => ({ y: ipca[i + 1].v, x15: ipca15[i + 1].v, xPrev: ipca[i].v }));
+  const fit = fitIpca(rows);
+  assert.ok(fit.b15 > 1 && fit.bPrev < 0, JSON.stringify(fit));
+
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes("/t/7060/")) return Response.json(sidra(ipca));
+    if (url.includes("/t/7062/")) return Response.json(sidra(ipca15));
+    return new Response("", { status: 404 });
+  }) as typeof fetch;
+  const f = await ibgeIpca.run(ipcaQ, matchIpca(ipcaQ)!, new Date("2026-12-02T18:00:00Z"));
+  assert.match(f.facts[0], /IPCA-15 for 2026-11 at 0\.40%/);
+  assert.ok(f.pYes > 0 && f.pYes < 1);
+  assert.ok(f.working.some((l) => l.startsWith("Model assumption")));
+
+  globalThis.fetch = (async (input: string | URL | Request) =>
+    Response.json(sidra(String(input).includes("/t/7060/") ? ipca : ipca15.slice(0, -1)))) as typeof fetch;
+  await assert.rejects(ibgeIpca.run(ipcaQ, matchIpca(ipcaQ)!, new Date()), /not out yet/);
 });
