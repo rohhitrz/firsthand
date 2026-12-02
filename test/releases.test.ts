@@ -67,7 +67,7 @@ test("record parsers", () => {
     "- endOfLifeDate: \"2027-06-28\"",
     "  next:",
     "    cherryPickDeadline: \"2026-12-18\"",
-    "    release: 1.36.8",
+    "    release: 1.36.8 # next",
     "    targetDate: \"2026-12-22\"",
     "",
   ].join("\n");
@@ -99,6 +99,8 @@ test("a scheduled patch is less safe the closer its target is to the deadline", 
   assert.equal(scheduledProbability(new Date("2026-12-09T00:00:00Z"), deadline), 0.75);
   assert.equal(scheduledProbability(new Date("2026-12-10T00:00:00Z"), deadline), 0.6);
   assert.equal(scheduledProbability(new Date("2026-12-11T00:00:00Z"), deadline), 0.08);
+  // A deadline early on the target day itself: the patch usually lands later that day.
+  assert.equal(scheduledProbability(new Date("2026-12-10T00:00:00Z"), new Date("2026-12-10T12:00:00Z")), 0.08);
 });
 
 test("release model: already out, scheduled, cadence and multi-step", () => {

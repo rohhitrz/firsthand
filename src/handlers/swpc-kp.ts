@@ -22,6 +22,11 @@ const MONTHS: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4,
 export interface KpParams {
   cmp: Cmp;
   threshold: number;
+  /**
+   * Whether the market pins the threshold to a decimal value (e.g. "5.00"), so a 5- reading
+   * (4.67 in SWPC's series) plainly does not count. A bare "Kp 5" leaves that open.
+   */
+  exact: boolean;
   /** Whole UTC days, inclusive: [start, end). */
   start: Date;
   end: Date;
@@ -57,7 +62,8 @@ export function matchKp(m: Pick<Market, "question"> & { resolutionCriteria?: str
   if (!range) return null;
   const cmp = marketComparator(m) ?? (/\b(reach|reaches|hit|hits)\b/i.test(q) ? "gte" : null);
   if (!cmp || cmp === "lt" || cmp === "lte") return null; // only "will a storm happen" markets
-  return { cmp, threshold: Number(t[1]), ...range };
+  const exact = /\.\d/.test(t[1]) || /\b\d\.\d{2}\b/.test(m.resolutionCriteria ?? "");
+  return { cmp, threshold: Number(t[1]), exact, ...range };
 }
 
 // ---------- parsing ----------
@@ -147,6 +153,8 @@ export function kpModel(p: KpParams, series: KpRow[], outlook: OutlookDay[], now
     }
     const dayOver = t + DAY <= now.getTime();
     if (dayOver) {
+      // A past day is scored calm only on a full day of readings (8 three-hour values).
+      if (seen.length < 8) throw new Error(`Only ${seen.length} of 8 Kp readings for ${label}, a day already over; the series no longer covers it`);
       days.push({ day: label, source: "observed", maxKp: seenMax, p: 0 });
       continue;
     }
@@ -163,7 +171,14 @@ export function kpModel(p: KpParams, series: KpRow[], outlook: OutlookDay[], now
     }
     days.push({ day: label, source: "none", maxKp: null, p: NaN });
   }
-  if (days.some((d) => d.source === "none")) throw new NotYet(`No Kp forecast or outlook covers ${days.filter((d) => d.source === "none").map((d) => d.day).join(", ")}`);
+  const missing = days.filter((d) => d.source === "none");
+  if (missing.length) {
+    const lastCovered = Math.max(0, ...outlook.map((d) => d.day.getTime()), ...series.map((r) => r.t.getTime()));
+    const msg = `No Kp forecast or outlook covers ${missing.map((d) => d.day).join(", ")}`;
+    // Waiting helps only for days past the end of what SWPC has published so far.
+    if (missing.every((d) => Date.parse(`${d.day}T00:00:00Z`) > lastCovered)) throw new NotYet(`${msg} yet`);
+    throw new Error(msg);
+  }
   const raw = alreadyHit ? 1 : 1 - days.reduce((acc, d) => acc * (1 - d.p), 1);
   const pYes = Math.min(1 - P_FLOOR, Math.max(P_FLOOR, raw));
   const known = days.map((d) => d.maxKp).filter((x): x is number => x !== null);
@@ -225,6 +240,9 @@ export const swpcKp: Handler<KpParams> = {
       factKey: `kp:${p.start.toISOString().slice(0, 10)}:${m.alreadyHit ? "hit" : `fc=${firstPredicted}:ol=${outlook.issued ?? "none"}`}`,
       value: m.alreadyHit ? 9 : (m.headline ?? undefined),
       minChange: 1,
+      hold: p.exact
+        ? undefined
+        : `the market says Kp ${p.threshold} without decimals and its criteria don't say whether a ${p.threshold}- reading (${round(p.threshold - 1 / 3, 2)} in SWPC's series) counts`,
     };
   },
 };

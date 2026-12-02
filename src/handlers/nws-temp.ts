@@ -152,7 +152,14 @@ export const nwsTemp: Handler<TempParams> = {
 
     const { start, end } = cliDayWindow(p.date, p.place.stdOffset);
     const ext = dayExtreme(expandHourly(temp.values), start, end, p.kind);
-    if (!ext) throw new NotYet(`the NWS grid forecast does not reach ${start.toISOString()}..${end.toISOString()} yet`);
+    if (!ext) {
+      const hourly = expandHourly(temp.values);
+      const lastT = hourly.at(-1)?.t.getTime() ?? 0;
+      // Only "the forecast hasn't reached this day yet" is worth waiting for. A day that is partly
+      // over (the grid drops past hours) or a gap inside the grid is a real failure.
+      if (lastT < end.getTime() - 3_600_000) throw new NotYet(`the NWS grid forecast does not reach ${start.toISOString()}..${end.toISOString()} yet`);
+      throw new Error(`the NWS grid covers too few hours of ${start.toISOString()}..${end.toISOString()} (the day may be partly over)`);
+    }
     const model = tempModel(p, ext.valueF, ext.at, now);
 
     const issued = grid.properties.updateTime;

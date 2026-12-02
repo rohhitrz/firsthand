@@ -80,7 +80,7 @@ export interface MetarModel {
 /** Mean of the models; spread combines their disagreement with lead-time error. */
 export function metarModel(p: MetarParams, values: Record<string, number>, now: Date): MetarModel {
   const xs = Object.values(values);
-  if (xs.length < 2) throw new NotYet("Fewer than two models cover the target hour yet");
+  if (xs.length < 2) throw new Error("Fewer than two models cover the target hour");
   const meanC = xs.reduce((a, b) => a + b, 0) / xs.length;
   const spreadC = Math.sqrt(xs.reduce((a, b) => a + (b - meanC) ** 2, 0) / (xs.length - 1));
   const leadDays = Math.max(0, (p.target.getTime() - now.getTime()) / 86_400_000);
@@ -105,6 +105,8 @@ export const openMeteo: Handler<MetarParams> = {
     const url = `https://api.open-meteo.com/v1/forecast?${q}`;
     const body = await fetchJson<OpenMeteoHourly>(url);
     const retrievedAt = new Date().toISOString();
+    const lastTime = body.hourly.time.at(-1);
+    if (!lastTime || Date.parse(`${lastTime}:00Z`) < p.target.getTime()) throw new NotYet(`the Open-Meteo forecast does not reach ${p.target.toISOString()} yet`);
     const m = metarModel(p, modelValuesAt(body, p.target), now);
     const target = p.target.toISOString();
     const list = Object.entries(m.values).map(([k, v]) => `${k} ${round(v, 1)}°C`).join(", ");

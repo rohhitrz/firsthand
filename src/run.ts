@@ -114,6 +114,13 @@ export async function runOnce(cfg: Config, opts: RunOptions): Promise<RunResult>
       if (err instanceof NotYet) {
         say(`  hold: ${err.message}; trying again next pass`);
         log({ type: "skip", market: m.address, handler: h.handler.name, reason: `not_yet: ${err.message.slice(0, 200)}` });
+        const held = events.filter((e) => e.type === "skip" && e.market === m.address && e.reason.startsWith("not_yet:")).length + 1;
+        const hoursLeft = (Date.parse(m.evidenceCutoffAt) - now.getTime()) / 3_600_000;
+        if (hoursLeft < 24) {
+          const msg = `still waiting on data after ${held} pass(es) and the evidence cutoff is ${hoursLeft.toFixed(1)} h away`;
+          say(`  warning: ${msg}`);
+          log({ type: "note", message: `${m.address} (${h.handler.name}): ${msg}` });
+        }
         continue;
       }
       say(`  skip: could not compute (${String(err).slice(0, 160)})`);

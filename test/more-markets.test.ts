@@ -7,6 +7,7 @@ import { KP_SERIES_URL, kpModel, matchKp, OUTLOOK_URL, parseDayRange, parseKpSer
 import { matchWikipedia, wikiModel, wikipedia } from "../src/handlers/wikipedia.ts";
 import type { Market } from "../src/markets.ts";
 import { readObservations, recordObservation } from "../src/state.ts";
+import { NotYet } from "../src/handlers/types.ts";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -81,6 +82,17 @@ test("openmeteo handler end to end", async () => {
   assert.equal(f.csv.split("\n")[0], "time_utc,ecmwf_ifs025,icon_eu,gfs_seamless");
 });
 
+test("openmeteo waits when the forecast ends before the target, and fails on a gap inside it", async () => {
+  const short = openMeteoBody();
+  short.hourly.time = short.hourly.time.slice(0, 6); // ends 05:00, target is 12:00
+  globalThis.fetch = (async () => new Response(JSON.stringify(short))) as unknown as typeof fetch;
+  await assert.rejects(openMeteo.run(warsaw, matchMetar(warsaw)!, new Date("2026-12-02T15:00:00Z")), (e: Error) => e instanceof NotYet);
+  const nulls = openMeteoBody() as { hourly: Record<string, unknown[]> };
+  for (const k of Object.keys(nulls.hourly)) if (k !== "time") nulls.hourly[k] = nulls.hourly[k].map(() => null);
+  globalThis.fetch = (async () => new Response(JSON.stringify(nulls))) as unknown as typeof fetch;
+  await assert.rejects(openMeteo.run(warsaw, matchMetar(warsaw)!, new Date("2026-12-02T15:00:00Z")), (e: Error) => !(e instanceof NotYet) && /Fewer than two/.test(e.message));
+});
+
 // ---------- NOAA Kp ----------
 
 const kpMarket = market("Will NOAA's planetary K-index reach Kp 5 or higher between Dec 5 and Dec 10, 2026?", {
@@ -141,12 +153,37 @@ test("Kp model: outlook days, forecast days, and a storm already seen", () => {
   assert.equal(fc.days[0].source, "forecast");
   assert.ok(fc.days[0].p > 0.3);
 
-  const seen = [{ t: new Date("2026-12-06T09:00:00Z"), kp: 5.33, kind: "observed" as const }];
+  const fullDec5 = Array.from({ length: 8 }, (_, i) => ({ t: new Date(Date.parse("2026-12-05T00:00:00Z") + i * 3 * 3_600_000), kp: 2, kind: "observed" as const }));
+  const seen = [...fullDec5, { t: new Date("2026-12-06T09:00:00Z"), kp: 5.33, kind: "observed" as const }];
   const hit = kpModel(p, seen, outlook.days, new Date("2026-12-06T12:00:00Z"));
   assert.equal(hit.alreadyHit, true);
   assert.equal(hit.pYes, 0.97);
 
-  assert.throws(() => kpModel(p, [], [], new Date("2026-12-02T15:00:00Z")), /No Kp forecast or outlook covers/);
+  assert.throws(() => kpModel(p, [], [], new Date("2026-12-02T15:00:00Z")), (e: Error) => e instanceof NotYet && /No Kp forecast or outlook covers/.test(e.message));
+
+  // A day already over is scored calm only with a full day of readings.
+  assert.throws(() => kpModel(p, [], outlook.days, new Date("2026-12-06T12:00:00Z")), /Only 0 of 8 Kp readings for 2026-12-05/);
+  // A gap inside what SWPC has published is a failure, not something to wait for.
+  const gappy = outlook.days.filter((d) => d.day.toISOString().slice(0, 10) !== "2026-12-07");
+  assert.throws(() => kpModel(p, [], gappy, new Date("2026-12-02T15:00:00Z")), (e: Error) => !(e instanceof NotYet) && /2026-12-07/.test(e.message));
+});
+
+test("Kp threshold: '5.00' is exact, a bare 'Kp 5' is held until the criteria say whether 5- counts", async () => {
+  assert.equal(matchKp(kpMarket)!.exact, false);
+  const live = market("Will NOAA SWPC's planetary K-index reach 5.00 or higher in any 3-hour period from Dec 5 to Dec 10, 2026 UTC?");
+  const p = matchKp(live)!;
+  assert.equal(p.exact, true);
+  assert.equal(p.threshold, 5);
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url === KP_SERIES_URL) return new Response(JSON.stringify([["time_tag", "kp", "observed", "noaa_scale"], ["2026-12-02 12:00:00", "2.00", "observed", null]]));
+    if (url === OUTLOOK_URL) return new Response(outlookText);
+    return new Response("", { status: 404 });
+  }) as typeof fetch;
+  const held = await swpcKp.run(kpMarket, matchKp(kpMarket)!, new Date("2026-12-02T15:00:00Z"));
+  assert.match(held.hold ?? "", /whether a 5- reading \(4\.67/);
+  const ok = await swpcKp.run(live, p, new Date("2026-12-02T15:00:00Z"));
+  assert.equal(ok.hold, undefined);
 });
 
 test("swpc-kp handler end to end", async () => {

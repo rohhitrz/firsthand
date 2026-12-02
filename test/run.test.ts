@@ -180,6 +180,36 @@ test("a forecast that doesn't reach the target day yet is a quiet hold, not an e
   assert.match(text, /hold: the NWS grid forecast does not reach .* yet; trying again next pass/, text);
   assert.doesNotMatch(text.split("Kaub")[0], /could not compute/);
   assert.ok(readLog().some((e) => e.type === "skip" && e.reason.startsWith("not_yet:")));
+  // The cutoff is 14 hours away, so the hold is flagged.
+  assert.match(text, /warning: still waiting on data after 1 pass\(es\) and the evidence cutoff is 14\.0 h away/);
+});
+
+test("a day that is partly over is a failure, not a hold", async () => {
+  rmSync(process.env.FIRSTHAND_RUNS_DIR!, { recursive: true, force: true });
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.endsWith("markets.json")) return new Response(fixture);
+    if (url.includes("/points/")) {
+      return new Response(JSON.stringify({ properties: { forecastGridData: "https://api.weather.gov/gridpoints/OKX/33,37", gridId: "OKX", gridX: 33, gridY: 37 } }));
+    }
+    if (url.includes("/gridpoints/")) {
+      // Starts mid-way through the market's day (Dec 4, 05:00Z to Dec 5, 05:00Z) and runs past it.
+      const values = [{ validTime: "2026-12-04T18:00:00Z/PT48H", value: 6 }];
+      return new Response(JSON.stringify({ properties: { updateTime: "2026-12-04T18:01:22+00:00", temperature: { uom: "wmoUnit:degC", values } } }));
+    }
+    return new Response("nope", { status: 404 });
+  }) as typeof fetch;
+  const out: string[] = [];
+  const realLog = console.log;
+  console.log = (s: string) => void out.push(s);
+  try {
+    await runOnce(cfg, { dry: true, now: new Date("2026-12-02T15:00:00Z") });
+  } finally {
+    globalThis.fetch = real;
+    console.log = realLog;
+  }
+  assert.match(out.join("\n").split("Kaub")[0], /could not compute .*too few hours/);
 });
 
 test("an entry-state block that isn't the hourly limit skips the market and leaves the budget alone", async () => {

@@ -73,7 +73,7 @@ export function parseGithubReleases(list: { tag_name: string; published_at: stri
 export function parseK8sSchedule(yaml: string, target: Version): Date | null {
   const lines = yaml.split("\n");
   const v = fmtVersion(target).replace(/\./g, "\\.");
-  const re = new RegExp(`^(\\s*)(-\\s+)?release:\\s*"?${v}"?\\s*$`);
+  const re = new RegExp(`^(\\s*)(-\\s+)?release:\\s*"?${v}"?\\s*(#.*)?$`);
   const i = lines.findIndex((l) => re.test(l));
   if (i < 0) return null;
   const m = re.exec(lines[i])!;
@@ -110,7 +110,9 @@ export function parseK8sSchedule(yaml: string, target: Version): Date | null {
  */
 export function scheduledProbability(targetDate: Date, deadline: Date): number {
   const marginDays = (deadline.getTime() - targetDate.getTime()) / 86_400_000; // target is 00:00Z of its day
-  if (marginDays < 0) return 0.08;
+  // Patches go out during US working hours, so a deadline before ~18:00 UTC on the target day
+  // will usually be missed.
+  if (marginDays < 0.75) return 0.08;
   if (marginDays < 1) return 0.6;
   if (marginDays < 2) return 0.75;
   return 0.85;
@@ -304,7 +306,7 @@ export const releases: Handler<ReleaseParams> = {
       );
       if (m.scheduled) {
         facts.push(`The published patch schedule targets ${fmtVersion(p.target)} for ${day(m.scheduled)}, ${m.scheduled.getTime() <= p.deadline.getTime() ? "on or before" : "after"} the market's deadline (${day(p.deadline)}).`);
-        working.push(`Schedule target ${day(m.scheduled)} vs deadline ${day(p.deadline)} → P(one release in time) = ${round(m.pOne * 100)}% (scheduled patch releases usually land on the target date, sometimes a day or two late).`);
+        working.push(`Schedule target ${day(m.scheduled)} vs deadline ${day(p.deadline)} → P(one release in time) = ${round(m.pOne * 100)}%. Model assumption: scheduled patches usually land on the target date during US working hours, sometimes a day or two late, so 85% with 2+ days of margin, 75% with 1–2 days, 60% on the deadline day itself, 8% if the deadline falls before 18:00 UTC on the target day or earlier.`);
       } else if (m.gapsDays.length >= 3) {
         const longer = m.gapsDays.filter((g) => g > m.elapsedDays);
         const hit = longer.filter((g) => g <= m.elapsedDays + m.windowDays).length;
