@@ -1,6 +1,6 @@
 import { CMP_WORDS, probReported, round, type Cmp } from "../calc.ts";
 import { fetchJson } from "../http.ts";
-import { marketComparator, type Market } from "../markets.ts";
+import { marketComparator, thresholdPercent, type Market } from "../markets.ts";
 import { NotYet, type Finding, type Handler } from "./types.ts";
 
 /**
@@ -16,6 +16,7 @@ const IPCA = { table: 7060, variable: 63 };
 const IPCA15 = { table: 7062, variable: 355 };
 const P_FLOOR = 0.03;
 const FIT_MONTHS = 60;
+const TAIL = 0.9;
 
 const MONTHS: Record<string, number> = {
   jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
@@ -31,11 +32,11 @@ export interface IpcaParams {
 export function matchIpca(m: Pick<Market, "question"> & { resolutionCriteria?: string }): IpcaParams | null {
   const q = m.question;
   if (!/\bIPCA\b(?!\s*-?\s*15)/.test(q) || /IPCA\s*-?\s*15/i.test(q) || !/\bmonthly (change|variation|rate)\b/i.test(q)) return null;
-  const mo = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(20\d\d)\b/i.exec(q);
-  const t = /(-?\d+(?:\.\d+)?)\s*%/.exec(q);
+  const mo = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)(?:uary|ruary|ch|il|e|y|ust|tember|ober|ember)?\.?\s+(20\d\d)\b/i.exec(q);
+  const threshold = thresholdPercent(m);
   const cmp = marketComparator(m);
-  if (!mo || !t || !cmp) return null;
-  return { cmp, threshold: Number(t[1]), month: `${mo[2]}-${String(MONTHS[mo[1].toLowerCase()]).padStart(2, "0")}` };
+  if (!mo || threshold === null || !cmp) return null;
+  return { cmp, threshold, month: `${mo[2]}-${String(MONTHS[mo[1].toLowerCase()]).padStart(2, "0")}` };
 }
 
 export interface MonthValue {
@@ -149,7 +150,10 @@ export const ibgeIpca: Handler<IpcaParams> = {
     // A little wider than the residual spread, for the fit's own uncertainty.
     const sd = fit.sd * Math.sqrt(1 + 1 / fit.n);
     const raw = probReported(p.cmp, p.threshold, mean, sd, 0.01);
-    const pYes = Math.min(1 - P_FLOOR, Math.max(P_FLOOR, raw));
+    // Monthly inflation misses have fatter tails than a normal curve: past 90% (or under 10%),
+    // keep only half of the extra confidence.
+    const tamed = raw > TAIL ? TAIL + (raw - TAIL) / 2 : raw < 1 - TAIL ? 1 - TAIL - (1 - TAIL - raw) / 2 : raw;
+    const pYes = Math.min(1 - P_FLOOR, Math.max(P_FLOOR, tamed));
 
     return {
       pYes,
@@ -161,8 +165,10 @@ export const ibgeIpca: Handler<IpcaParams> = {
       working: [
         `Fit over the last ${fit.n} months: IPCA = ${round(fit.a, 3)} + ${round(fit.b15, 3)} × IPCA-15 (same month) + ${round(fit.bPrev, 3)} × IPCA (previous month); residual sd ${round(fit.sd, 3)} points.`,
         `${p.month}: ${round(fit.a, 3)} + ${round(fit.b15, 3)} × ${x15} + ${round(fit.bPrev, 3)} × ${xPrev} = ${round(mean, 3)}%.`,
-        `P(reported ${want}) with a 2-decimal report, N(${round(mean, 3)}, ${round(sd, 3)}): ${round(pYes * 100)}%.`,
+        `P(reported ${want}) with a 2-decimal report, N(${round(mean, 3)}, ${round(sd, 3)}): ${round(raw * 100)}%.`,
+        ...(tamed !== raw ? [`Past 90% (or under 10%) only half of the extra confidence is kept, for fat tails: ${round(pYes * 100)}%.`] : []),
         `Model assumption: this month's miss from the fit is normal with the same spread as the past ${fit.n} months' misses.`,
+        `Not in the fit: a change in Brazil's electricity tariff flag (ANEEL) between the IPCA-15 window and month end moves the IPCA without showing in the IPCA-15.`,
       ],
       sources,
       csv: table,

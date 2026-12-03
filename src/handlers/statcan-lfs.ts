@@ -1,6 +1,6 @@
 import { CMP_WORDS, round, type Cmp } from "../calc.ts";
 import { fetchJson } from "../http.ts";
-import { marketComparator, type Market } from "../markets.ts";
+import { marketComparator, thresholdPercent, type Market } from "../markets.ts";
 import type { Finding, Handler } from "./types.ts";
 
 /**
@@ -16,7 +16,7 @@ export const VECTOR = 2062815;
 export const TABLE_URL = "https://www150.statcan.gc.ca/t1/tbl1/en/tv.action?pid=1410028701";
 const P_FLOOR = 0.03;
 /** Months left out of the change history: the 2020-21 pandemic swings are not a guide to a normal month. */
-const SKIP = (ym: string) => ym >= "2020-03" && ym <= "2021-06";
+const SKIP = (ym: string) => ym >= "2020-03" && ym <= "2021-12";
 
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
@@ -30,13 +30,13 @@ export interface LfsParams {
 export function matchLfs(m: Pick<Market, "question"> & { resolutionCriteria?: string }): LfsParams | null {
   const q = m.question;
   if (!/\b(Statistics Canada|StatCan)\b/i.test(q) || !/\bunemployment rate\b/i.test(q)) return null;
-  const t = /(\d{1,2}(?:\.\d)?)\s*%/.exec(q);
+  const threshold = thresholdPercent(m);
   const mo = new RegExp(`\\b(${MONTHS.join("|")})\\s+(20\\d\\d)\\b`, "i").exec(q);
-  if (!t || !mo) return null;
+  if (threshold === null || !mo) return null;
   const cmp = marketComparator(m);
   if (!cmp) return null;
   const month = `${mo[2]}-${String(MONTHS.indexOf(mo[1].toLowerCase()) + 1).padStart(2, "0")}`;
-  return { cmp, threshold: Number(t[1]), month };
+  return { cmp, threshold, month };
 }
 
 export interface MonthValue {
@@ -123,7 +123,9 @@ export const statcanLfs: Handler<LfsParams> = {
       headers: { "Content-Type": "application/json" },
     });
     const title = info[0]?.object?.SeriesTitleEn ?? "";
-    if (!/unemployment rate/i.test(title) || !/canada/i.test(title)) throw new Error(`Vector ${VECTOR} is "${title}", not Canada's unemployment rate`);
+    if (!/unemployment rate/i.test(title) || !/canada/i.test(title) || /\b(15 to 24|25 to 54|55 years|males|females|unadjusted)\b/i.test(title)) {
+      throw new Error(`Vector ${VECTOR} is "${title}", not Canada's headline unemployment rate`);
+    }
     const retrievedAt = new Date().toISOString();
     const m = lfsModel(p, series);
     const want = `${CMP_WORDS[p.cmp]} ${p.threshold}%`;
@@ -142,7 +144,7 @@ export const statcanLfs: Handler<LfsParams> = {
       const dist = new Map<number, number>();
       for (const c of m.changes) dist.set(c, (dist.get(c) ?? 0) + 1);
       working.push(
-        `Month-to-month changes over the last ${m.changes.length} months (pandemic months Mar 2020 to Jun 2021 left out): ${[...dist.entries()].sort((a, b) => a[0] - b[0]).map(([c, n]) => `${c >= 0 ? "+" : ""}${c}: ${n}`).join(", ")}.`,
+        `Month-to-month changes over the last ${m.changes.length} months (pandemic months Mar 2020 to Dec 2021 left out): ${[...dist.entries()].sort((a, b) => a[0] - b[0]).map(([c, n]) => `${c >= 0 ? "+" : ""}${c}: ${n}`).join(", ")}.`,
         `${m.hits} of ${m.changes.length} of those changes would put ${m.latest.month}'s ${m.latest.value}% ${want} → P = (${m.hits} + 0.5) / (${m.changes.length} + 1) = ${round(m.pYes * 100)}%.`,
         `Model assumption: next month's change is drawn from the same spread as the last ten years' changes, with no trend.`,
       );

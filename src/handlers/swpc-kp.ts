@@ -62,8 +62,11 @@ export function matchKp(m: Pick<Market, "question"> & { resolutionCriteria?: str
   if (!range) return null;
   const cmp = marketComparator(m) ?? (/\b(reach|reaches|hit|hits)\b/i.test(q) ? "gte" : null);
   if (!cmp || cmp === "lt" || cmp === "lte") return null; // only "will a storm happen" markets
-  const exact = /\.\d/.test(t[1]) || /\b\d\.\d{2}\b/.test(m.resolutionCriteria ?? "");
-  return { cmp, threshold: Number(t[1]), exact, ...range };
+  const threshold = Number(t[1]);
+  // Exact only when the threshold itself is written with decimals, in the question or the criteria.
+  const pinned = new RegExp(`(?<![\\d.])${Math.trunc(threshold)}\\.0{1,2}(?!\\d)`);
+  const exact = /\.\d/.test(t[1]) || (Number.isInteger(threshold) && pinned.test(m.resolutionCriteria ?? ""));
+  return { cmp, threshold, exact, ...range };
 }
 
 // ---------- parsing ----------
@@ -240,7 +243,8 @@ export const swpcKp: Handler<KpParams> = {
       factKey: `kp:${p.start.toISOString().slice(0, 10)}:${m.alreadyHit ? "hit" : `fc=${firstPredicted}:ol=${outlook.issued ?? "none"}`}`,
       value: m.alreadyHit ? 9 : (m.headline ?? undefined),
       minChange: 1,
-      hold: p.exact
+      // A reading at or above the threshold counts whichever way a "5-" is read.
+      hold: p.exact || m.alreadyHit
         ? undefined
         : `the market says Kp ${p.threshold} without decimals and its criteria don't say whether a ${p.threshold}- reading (${round(p.threshold - 1 / 3, 2)} in SWPC's series) counts`,
     };

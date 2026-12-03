@@ -220,9 +220,13 @@ export const f1Standings: Handler<F1Params> = {
     const gap = A.points - B.points;
     const winsGap = A.wins - B.wins;
     const raw = pAhead(gap, winsGap, rest);
-    // Shrink a little toward 50% for the small sample of rounds.
+    // Settled already when the gap is more than the most points still on offer (a win, plus a
+    // fastest-lap point should one still be given; both cars for constructors).
+    const most = left.length * (p.kind === "drivers" ? 26 : 44) + sprintsLeft * (p.kind === "drivers" ? 8 : 15);
+    const clinched = left.length > 0 && Math.abs(gap) > most;
+    // Otherwise shrink a little toward 50% for the small sample of rounds.
     const n = recent.length;
-    const shrunk = left.length ? (raw * n + 0.5) / (n + 1) : raw;
+    const shrunk = clinched ? (gap > 0 ? 1 : 0) : left.length ? (raw * n + 0.5) / (n + 1) : raw;
     const pYes = Math.min(1 - P_FLOOR, Math.max(P_FLOOR, shrunk));
 
     const retrievedAt = new Date().toISOString();
@@ -240,7 +244,9 @@ export const f1Standings: Handler<F1Params> = {
       working.push(
         `${A.name} minus ${B.name}, Grand Prix points in each of the last ${recent.length} rounds: ${diffs.join(", ")}.`,
         `Each remaining Grand Prix is replayed as one of those rounds, both sides taken from the same round${sprintsLeft ? `; each remaining sprint as one of the ${sprintRounds.length} sprints so far` : ""}. ${A.name} ends ahead in ${round(raw * 100)}% of the combinations (starting ${gap >= 0 ? "+" : ""}${gap}).`,
-        `Small-sample shrink toward 50%: (${round(raw, 3)} × ${n} + 0.5) / (${n} + 1) = ${round(pYes * 100)}%.`,
+        clinched
+          ? `At most ${most} points are left for either side, under the ${Math.abs(gap)}-point gap, so the order is settled.`
+          : `Small-sample shrink toward 50%: (${round(raw, 3)} × ${n} + 0.5) / (${n} + 1) = ${round(pYes * 100)}%.`,
         `Model assumption: the remaining rounds look like the last ${recent.length}, and a tie on points is split by wins, then counted as a coin flip (the official countback goes on to second places and below).`,
       );
     } else {

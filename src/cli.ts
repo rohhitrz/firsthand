@@ -47,7 +47,7 @@ async function main(): Promise<void> {
     case "markets": {
       const now = new Date();
       const markets = (await fetchMarkets(cfg.marketsUrl)).sort(byCutoff);
-      const fresh = noteSeenMarkets(markets.map((m) => m.address));
+      const fresh = noteSeenMarkets(markets.map((m) => m.address), { save: false });
       const newUnhandled: string[] = [];
       for (const m of markets) {
         const h = findHandler(m);
@@ -58,9 +58,9 @@ async function main(): Promise<void> {
         console.log(`${isNew ? "NEW " : "    "}${h ? h.handler.name.padEnd(12) : "-".padEnd(12)} ${why.padEnd(17)} ${(m.odds.yes * 100).toFixed(0).padStart(3)}%  cutoff ${m.evidenceCutoffAt}  ${m.question}`);
       }
       if (!flag("all")) console.log(`\n(${markets.length} markets in total; --all lists every one)`);
-      if (fresh === null) console.log("First listing recorded; new markets are flagged from the next one on.");
-      else if (newUnhandled.length) console.log(`\n${newUnhandled.length} new open market(s) with no handler since the last listing:\n${newUnhandled.join("\n")}`);
-      else console.log("No new open markets without a handler since the last listing.");
+      if (fresh === null) console.log("No seen list yet; the watch records one on its next pass, and new markets are flagged after that.");
+      else if (newUnhandled.length) console.log(`\n${newUnhandled.length} new open market(s) with no handler that the watch has not seen yet:\n${newUnhandled.join("\n")}`);
+      else console.log("No new open markets without a handler since the watch's last pass.");
       return;
     }
 

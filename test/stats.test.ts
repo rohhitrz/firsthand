@@ -87,7 +87,7 @@ test("parses WDS and runs end to end", async () => {
     if (url.endsWith("getDataFromVectorsAndLatestNPeriods")) return Response.json(wds);
     return Response.json([{ status: "SUCCESS", object: { SeriesTitleEn: "Canada;Employment rate" } }]);
   }) as typeof fetch;
-  await assert.rejects(statcanLfs.run(lfs, matchLfs(lfs)!, new Date()), /not Canada's unemployment rate/);
+  await assert.rejects(statcanLfs.run(lfs, matchLfs(lfs)!, new Date()), /not Canada's headline unemployment rate/);
 });
 
 // ---------- F1 standings ----------
@@ -161,9 +161,10 @@ test("F1 handler end to end with one Grand Prix left", async () => {
     return new Response("", { status: 404 });
   }) as typeof fetch;
   const f = await f1Standings.run(f1q, matchF1(f1q)!, new Date("2026-12-02T18:00:00Z"));
-  // Gap +32 going into one race; the worst past round is -7, so Norris stays ahead.
+  // Gap +43 going into one race, more than the 26 points left: settled, so no shrink toward 50%.
   assert.equal(f.value, aPts - bPts);
-  assert.ok(f.pYes > 0.9, `p ${f.pYes}`);
+  assert.equal(f.pYes, 0.97);
+  assert.ok(f.working.some((l) => /so the order is settled/.test(l)));
   assert.match(f.facts[1], /Abu Dhabi Grand Prix \(round 24/);
   assert.equal(f.factKey, "f1:drivers:2026:norris-russell:after=23");
   assert.ok(f.working.some((l) => l.startsWith("Model assumption")));
@@ -239,4 +240,22 @@ test("noteSeenMarkets flags only markets not seen before", () => {
   assert.ok(first && first.has(a));
   assert.equal(noteSeenMarkets([a])?.size, 0);
   assert.deepEqual([...(noteSeenMarkets([a.toUpperCase().replace("0X", "0x"), b]) ?? [])], [b]);
+});
+
+test("noteSeenMarkets with save false reads without recording", () => {
+  const c = "0x" + "c".repeat(40);
+  noteSeenMarkets([]);
+  assert.equal(noteSeenMarkets([c], { save: false })?.has(c), true);
+  assert.equal(noteSeenMarkets([c], { save: false })?.has(c), true); // still new for the watch
+  noteSeenMarkets([c]);
+  assert.equal(noteSeenMarkets([c], { save: false })?.size, 0);
+});
+
+import { thresholdPercent } from "../src/markets.ts";
+
+test("thresholdPercent takes the compared percentage, not another one in the question", () => {
+  assert.equal(thresholdPercent({ question: "Will the rate be 6.5% or higher in Nov 2026?" }), 6.5);
+  assert.equal(thresholdPercent({ question: "From 6.9% in October, will the rate be above 7.0% in Nov 2026?" }), 7);
+  assert.equal(thresholdPercent({ question: "Will it move from 6.9% to 7.0% in Nov 2026?" }), null);
+  assert.equal(matchIpca(market("Will IBGE report Brazil's IPCA monthly change for the decision 2026 at ≥0.35%?")), null);
 });

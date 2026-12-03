@@ -186,6 +186,21 @@ test("Kp threshold: '5.00' is exact, a bare 'Kp 5' is held until the criteria sa
   assert.equal(ok.hold, undefined);
 });
 
+test("Kp exact only when the threshold itself has decimals", () => {
+  const other = market("Will NOAA's planetary K-index reach Kp 5 or higher between Dec 5 and Dec 10, 2026?", {
+    resolutionCriteria: '- "Yes, Kp 5 or higher": Wins if any reading is 5 or higher; SWPC reports values such as 2.33 and 4.67.',
+  });
+  assert.equal(matchKp(other)!.exact, false);
+  const pinned = market("Will NOAA's planetary K-index reach Kp 5 or higher between Dec 5 and Dec 10, 2026?", {
+    resolutionCriteria: '- "Yes, Kp 5 or higher": Wins if any 3-hour value is 5.00 or higher.',
+  });
+  assert.equal(matchKp(pinned)!.exact, true);
+  const wrong = market("Will NOAA's planetary K-index reach Kp 5 or higher between Dec 5 and Dec 10, 2026?", {
+    resolutionCriteria: '- "Yes, Kp 5 or higher": Wins if any 3-hour value is 6.00 or higher.',
+  });
+  assert.equal(matchKp(wrong)!.exact, false);
+});
+
 test("swpc-kp handler end to end", async () => {
   globalThis.fetch = (async (input: string | URL | Request) => {
     const url = String(input);

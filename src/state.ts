@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -42,23 +42,32 @@ export function recordObservation(o: Observation, minMinutes = 30): boolean {
 const SEEN = () => join(stateDir(), "seen-markets.json");
 
 /**
- * Records which market addresses we have seen and returns the ones not seen before.
- * The first call (no file yet) records everything and returns null, so a fresh install
- * doesn't flag the whole list as new.
+ * Returns the market addresses not seen before, and with `save` (the watch) records them as seen.
+ * With no list yet it returns null, so a fresh install doesn't flag the whole list as new; the
+ * watch's first pass records it. `npm run markets` reads without saving, so a look by hand never
+ * hides a new market from the watch.
  */
-export function noteSeenMarkets(addresses: string[]): Set<string> | null {
+export function noteSeenMarkets(addresses: string[], opts: { save?: boolean } = {}): Set<string> | null {
+  const save = opts.save ?? true;
   let seen: string[] | null = null;
   if (existsSync(SEEN())) {
     try {
       const parsed = JSON.parse(readFileSync(SEEN(), "utf8"));
-      if (Array.isArray(parsed)) seen = parsed.filter((x) => typeof x === "string");
-    } catch {
+      if (!Array.isArray(parsed)) throw new Error("not a list");
+      seen = parsed.filter((x) => typeof x === "string");
+    } catch (err) {
+      console.error(`${SEEN()} could not be read (${(err as Error).message}); ${save ? "starting the list again" : "treating it as empty"}.`);
       seen = null;
     }
   }
   const known = new Set((seen ?? []).map((a) => a.toLowerCase()));
   const fresh = new Set(addresses.filter((a) => !known.has(a.toLowerCase())));
-  if (!existsSync(stateDir())) mkdirSync(stateDir(), { recursive: true });
-  writeFileSync(SEEN(), JSON.stringify([...known, ...[...fresh].map((a) => a.toLowerCase())]));
+  if (save) {
+    if (!existsSync(stateDir())) mkdirSync(stateDir(), { recursive: true });
+    // Write a temporary file and rename it, so a crash mid-write never leaves half a list.
+    const tmp = `${SEEN()}.tmp`;
+    writeFileSync(tmp, JSON.stringify([...known, ...[...fresh].map((a) => a.toLowerCase())]));
+    renameSync(tmp, SEEN());
+  }
   return seen === null ? null : fresh;
 }

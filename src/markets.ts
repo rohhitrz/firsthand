@@ -105,6 +105,24 @@ export function parseComparator(text: string): Comparator | null {
   return null;
 }
 
+/**
+ * The percentage a market's question compares against. With one percentage in the question that is
+ * it; with several, the one straight after a comparison word (or the Yes label's); otherwise null,
+ * so a handler skips rather than take, say, last month's rate for the threshold.
+ */
+export function thresholdPercent(m: { question: string; resolutionCriteria?: string }): number | null {
+  const all = (text: string) => [...text.matchAll(/(-?\d+(?:\.\d+)?)\s*%/g)].map((x) => Number(x[1]));
+  const distinct = [...new Set(all(m.question))];
+  if (distinct.length === 1) return distinct[0];
+  if (distinct.length === 0) return null;
+  const label = yesLabel(m.resolutionCriteria);
+  const fromLabel = label ? [...new Set(all(label))] : [];
+  if (fromLabel.length === 1 && distinct.includes(fromLabel[0])) return fromLabel[0];
+  const after = [...m.question.matchAll(/(?:≥|≤|>=|<=|>|<|\b(?:or higher|or above|or more|or lower|or below|or less|at least|at most|above|over|below|under|more than|less than|greater than|higher than|lower than|exceeds?|exceeding|reach(?:es)?|hit|at)\b)\s*(-?\d+(?:\.\d+)?)\s*%/gi)].map((x) => Number(x[1]));
+  const picked = [...new Set(after)];
+  return picked.length === 1 ? picked[0] : null;
+}
+
 /** The text of the Yes outcome in the resolution criteria, e.g. `Yes, below 85 cm`. */
 export function yesLabel(criteria: string | undefined): string | null {
   const m = /["“]Yes,\s*([^"”]+)["”]/i.exec(criteria ?? "");
