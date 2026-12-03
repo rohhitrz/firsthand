@@ -68,3 +68,17 @@ test("a rejected submission blocks its own fact and value, but not the count, si
   const same = decide({ ...base, factKey: "k2", value: 10.2, minChange: 1, prior: [rejected] }, cfg);
   assert.match(same.reasons.join("; "), /headline value moved/);
 });
+
+test("a figure just under a limit is printed with enough decimals to show it", () => {
+  const d = decide({ ...base, pYes: 0.3533, odds: 0.6 }, cfg); // conviction 0.6467
+  assert.match(d.reasons.join("; "), /conviction 0\.647 is under 0\.65/);
+});
+
+test("a duplicate verdict frees the slot and the spacing but still blocks its fact and keeps the side", () => {
+  const dup = { side: "no" as const, factKey: "k1", value: 10, at: now.toISOString(), duplicate: true };
+  assert.match(decide({ ...base, prior: [dup] }, cfg).reasons.join("; "), /judged a duplicate/);
+  const fresh = decide({ ...base, factKey: "k2", prior: [dup, { ...dup, factKey: "k0" }] }, cfg);
+  assert.equal(fresh.submit, true, fresh.reasons.join("; "));
+  const flipped = decide({ ...base, pYes: 0.85, odds: 0.5, factKey: "k2", prior: [{ ...dup, factKey: "k0" }] }, cfg);
+  assert.match(flipped.reasons.join("; "), /other side/);
+});

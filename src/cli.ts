@@ -123,7 +123,13 @@ async function pollResults(cfg: ReturnType<typeof loadConfig>, minutes: number):
           bountyState: line?.bounty?.state,
           zeroPayReason: line?.zeroPayReason,
         });
-        console.log(`${s.id} ${data.status} ${line?.verdict ?? ""} ${line?.bounty ? `${Number(line.bounty.amount) / 1e6} USDC.e (${line.bounty.state})` : ""} ${line?.reason ?? ""}`);
+        const extra = [
+          line?.zeroPayReason ? `zero pay: ${line.zeroPayReason}` : "",
+          line?.settlementUpTo ? `settlement up to ${line.settlementUpTo}` : "",
+        ].filter(Boolean);
+        console.log(
+          `${s.id} ${data.status} ${line?.verdict ?? ""} ${line?.bounty ? `${Number(line.bounty.amount) / 1e6} USDC.e (${line.bounty.state})` : ""} ${line?.reason ?? ""}${extra.length ? ` [${extra.join("; ")}]` : ""}`,
+        );
       } catch (err) {
         console.log(`${s.id}: ${err instanceof DelphiError ? err.message : String(err)}`);
       }
@@ -155,8 +161,15 @@ function report(): void {
   for (const [h, r] of by) {
     console.log(`${h.padEnd(14)} sent ${r.sent}  accepted ${r.accepted}  ${r.usdc.toFixed(2)} USDC.e  ${JSON.stringify(r.verdicts)}`);
   }
+  console.log("");
+  for (const s of subs) {
+    const r = results.get(s.id!);
+    const pay = r?.amount !== undefined ? `${Number(r.amount) / 1e6} USDC.e (${r.bountyState ?? "?"})` : "";
+    console.log(`${s.ts.slice(0, 16)}  ${s.handler.padEnd(13)} ${(r?.verdict ?? r?.status ?? "pending").padEnd(10)} ${pay}${r?.zeroPayReason ? `  zero pay: ${r.zeroPayReason}` : ""}  ${s.factKey}`);
+  }
   const markets = new Set(subs.map((s) => s.market)).size;
-  console.log(`\n${subs.length} submissions across ${markets} markets.`);
+  const judged = subs.filter((s) => results.get(s.id!)?.status === "judged");
+  console.log(`\n${subs.length} submissions across ${markets} markets; ${judged.length} judged across ${new Set(judged.map((s) => s.market)).size} markets.`);
 }
 
 main().catch((err) => {

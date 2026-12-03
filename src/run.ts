@@ -287,16 +287,18 @@ async function preflight(client: DelphiClient): Promise<Preflight> {
 }
 
 /**
- * Our own live submissions on a market. Ones a later result says were rejected stay in, marked, so the
- * same fact is not sent again; the gates leave them out of the count, side and spacing checks.
+ * Our own live submissions on a market. Ones a later result says were rejected or duplicates stay in,
+ * marked, so the same fact is not sent again; the gates leave them out of the per-market count and spacing.
  */
 export function priorFromLog(events: ReturnType<typeof readLog>, market: string): PriorSubmission[] {
   const results = latestResults(events);
   return liveSubmissions(events)
     .filter((s) => s.market === market)
     .map((s) => {
-      const rejected = s.status === "rejected" || results.get(s.id!)?.status === "rejected";
-      return { side: s.side, factKey: s.factKey, value: s.value ?? null, at: s.ts, id: s.id, ...(rejected ? { rejected } : {}) };
+      const r = results.get(s.id!);
+      const rejected = s.status === "rejected" || r?.status === "rejected";
+      const duplicate = /^duplicate$/i.test(r?.verdict ?? "");
+      return { side: s.side, factKey: s.factKey, value: s.value ?? null, at: s.ts, id: s.id, ...(rejected ? { rejected } : {}), ...(duplicate ? { duplicate } : {}) };
     }) as (PriorSubmission & { id: string | null })[];
 }
 

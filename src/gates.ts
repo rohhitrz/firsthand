@@ -7,6 +7,8 @@ export interface PriorSubmission {
   value?: number | null; // the finding's headline number when we sent it
   /** Delphi rejected it: it still blocks the same fact and value, but not the count, side or spacing. */
   rejected?: boolean;
+  /** Judged a duplicate: Delphi gives the slot back, so it blocks the same fact and value and keeps the side, but not the count or spacing. */
+  duplicate?: boolean;
 }
 
 export interface GateInput {
@@ -48,17 +50,19 @@ export function decide(input: GateInput, cfg: GateConfig): GateDecision {
   if (input.tier && /restricted|blocked/i.test(input.tier)) {
     reasons.push(`account tier is ${input.tier}`);
   }
-  if (Math.abs(edge) < cfg.minEdge) reasons.push(`edge ${fmt(edge)} is under ${cfg.minEdge}`);
-  if (conviction < cfg.minConviction) reasons.push(`conviction ${fmt(conviction)} is under ${cfg.minConviction}`);
+  if (Math.abs(edge) < cfg.minEdge) reasons.push(`edge ${fmt(edge, cfg.minEdge)} is under ${cfg.minEdge}`);
+  if (conviction < cfg.minConviction) reasons.push(`conviction ${fmt(conviction, cfg.minConviction)} is under ${cfg.minConviction}`);
   // The evidence must push the market toward the side we think is more likely.
   if (Math.abs(edge) >= cfg.minEdge && (edge > 0) !== (side === "yes")) {
     reasons.push(`evidence would push ${edge > 0 ? "up" : "down"} but our most likely side is ${side}`);
   }
-  const live = input.prior.filter((p) => !p.rejected);
+  const live = input.prior.filter((p) => !p.rejected && !p.duplicate);
   if (live.length >= cfg.maxPerMarket) reasons.push(`already ${live.length} submission(s) on this market (max ${cfg.maxPerMarket})`);
-  if (live.some((p) => p.side && p.side !== side)) reasons.push(`an earlier submission took the other side`);
+  if (input.prior.some((p) => !p.rejected && p.side && p.side !== side)) reasons.push(`an earlier submission took the other side`);
   const same = input.prior.find((p) => p.factKey === input.factKey);
-  if (same) reasons.push(same.rejected ? `this fact (${input.factKey}) was sent and rejected` : `this fact (${input.factKey}) was already sent`);
+  if (same) {
+    reasons.push(`this fact (${input.factKey}) was ${same.rejected ? "sent and rejected" : same.duplicate ? "judged a duplicate" : "already sent"}`);
+  }
   if (input.hold) reasons.push(input.hold);
   // A newer forecast issue is a new factKey, but if its number barely moved it is the same evidence again.
   const lastValued = [...input.prior]
@@ -66,7 +70,7 @@ export function decide(input: GateInput, cfg: GateConfig): GateDecision {
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
   if (lastValued && input.value !== undefined && input.minChange !== undefined) {
     const moved = Math.abs(input.value - (lastValued.value as number));
-    if (moved < input.minChange) reasons.push(`the headline value moved ${fmt(moved)} since the last submission (needs ${input.minChange})`);
+    if (moved < input.minChange) reasons.push(`the headline value moved ${fmt(moved, input.minChange)} since the last submission (needs ${input.minChange})`);
   }
   const last = live.map((p) => Date.parse(p.at)).sort((a, b) => b - a)[0];
   const minHours = cfg.minHoursBetween ?? 12;
@@ -76,6 +80,11 @@ export function decide(input: GateInput, cfg: GateConfig): GateDecision {
   return { submit: reasons.length === 0, side, edge, conviction, reasons };
 }
 
-function fmt(x: number): string {
-  return x.toFixed(2);
+/** Two decimals, or more when two would print the same figure as the limit it fell short of. */
+function fmt(x: number, limit?: number): string {
+  for (let d = 2; d < 6; d++) {
+    const shown = x.toFixed(d);
+    if (limit === undefined || Math.abs(Number(shown)) !== Math.abs(limit)) return shown;
+  }
+  return x.toFixed(6);
 }
