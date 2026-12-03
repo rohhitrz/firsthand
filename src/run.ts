@@ -10,6 +10,9 @@ import { byCutoff, fetchMarkets, triageReason, type Market } from "./markets.ts"
 import { noteSeenMarkets } from "./state.ts";
 import { writeNote } from "./writer.ts";
 
+/** After this many 429 answers to the same fact, stop retrying it and say so. */
+const MAX_429_TRIES = 3;
+
 export interface RunOptions {
   dry: boolean;
   only?: string; // market address or handler name
@@ -103,10 +106,18 @@ export async function runOnce(cfg: Config, opts: RunOptions): Promise<RunResult>
         if (!opts.dry) continue;
       }
       if (entry && !entry.canSubmit && entry.reason === "rate_limited") {
-        // Only the account's hourly limit is in the way: still compute and gate, and queue it if it passes.
-        left = 0;
-        if (entry.rateLimit?.resetAt && !Number.isNaN(Date.parse(entry.rateLimit.resetAt))) hourEndsAt = new Date(entry.rateLimit.resetAt);
-        entry = { ...entry, canSubmit: true };
+        const kind = entry.rateLimit?.limit ?? null;
+        const resetAt = entry.rateLimit?.resetAt && !Number.isNaN(Date.parse(entry.rateLimit.resetAt)) ? new Date(entry.rateLimit.resetAt) : null;
+        if (kind === null || kind === "hourly") {
+          // Only the account's hourly limit is in the way: still compute and gate, and queue it if it passes.
+          left = 0;
+          if (resetAt) hourEndsAt = resetAt;
+          entry = { ...entry, canSubmit: true };
+        } else {
+          // Some other limit (call rate, file bytes, ...): this market waits; the rest of the pass goes on.
+          defer(m, h.handler.name, `entry-state says rate_limited (${kind})`, resetAt ? new Date(resetAt.getTime() + 5_000) : null);
+          continue;
+        }
       }
       if (entry && !entry.canSubmit) {
         say(`  skip: entry-state says ${entry.reason ?? "cannot submit"}`);
@@ -189,8 +200,14 @@ export async function runOnce(cfg: Config, opts: RunOptions): Promise<RunResult>
       continue;
     }
 
+    const tries429 = events.filter((e) => e.type === "skip" && e.http429 && e.market === m.address && e.factKey === finding.factKey).length;
+    if (tries429 >= MAX_429_TRIES) {
+      say(`  hold: Delphi answered 429 to this fact ${tries429} times; leaving it until the fact changes`);
+      log({ type: "skip", market: m.address, handler: h.handler.name, reason: `gate: ${tries429} 429s on ${finding.factKey}` });
+      log({ type: "note", message: `gave up on ${m.address} ${finding.factKey} after ${tries429} 429 answers` });
+      continue;
+    }
     try {
-      const tries429 = events.filter((e) => e.type === "skip" && e.http429 && e.market === m.address && e.factKey === finding.factKey).length;
       const r = await client!.submit(bundle, DelphiClient.idempotencyKey(m.address, finding.factKey, tries429));
       if (left !== null) left--;
       result.submitted++;
@@ -269,18 +286,24 @@ async function preflight(client: DelphiClient): Promise<Preflight> {
   }
 }
 
-/** Our own live submissions on a market, leaving out any that a later result says was rejected. */
+/**
+ * Our own live submissions on a market. Ones a later result says were rejected stay in, marked, so the
+ * same fact is not sent again; the gates leave them out of the count, side and spacing checks.
+ */
 export function priorFromLog(events: ReturnType<typeof readLog>, market: string): PriorSubmission[] {
   const results = latestResults(events);
   return liveSubmissions(events)
-    .filter((s) => s.market === market && s.status !== "rejected" && results.get(s.id!)?.status !== "rejected")
-    .map((s) => ({ side: s.side, factKey: s.factKey, value: s.value ?? null, at: s.ts, id: s.id }) as PriorSubmission & { id: string | null });
+    .filter((s) => s.market === market)
+    .map((s) => {
+      const rejected = s.status === "rejected" || results.get(s.id!)?.status === "rejected";
+      return { side: s.side, factKey: s.factKey, value: s.value ?? null, at: s.ts, id: s.id, ...(rejected ? { rejected } : {}) };
+    }) as (PriorSubmission & { id: string | null })[];
 }
 
-/** Adds submissions the API knows about that our log does not (e.g. sent by another agent). */
+/** Marks what the API says was rejected, and adds submissions it knows about that our log does not (e.g. sent by another agent). */
 function mergePrior(fromLog: PriorSubmission[], api: { id: string; createdAt?: string; status: string }[]): PriorSubmission[] {
   const rejected = new Set(api.filter((s) => s.status === "rejected").map((s) => s.id));
-  fromLog = fromLog.filter((p) => !rejected.has((p as PriorSubmission & { id?: string }).id ?? ""));
+  fromLog = fromLog.map((p) => (rejected.has((p as PriorSubmission & { id?: string }).id ?? "") ? { ...p, rejected: true } : p));
   const known = new Set(fromLog.map((p) => (p as PriorSubmission & { id?: string }).id));
   const extra = api
     .filter((s) => !known.has(s.id) && s.status !== "rejected")

@@ -5,6 +5,8 @@ export interface PriorSubmission {
   factKey: string | null;
   at: string; // ISO
   value?: number | null; // the finding's headline number when we sent it
+  /** Delphi rejected it: it still blocks the same fact and value, but not the count, side or spacing. */
+  rejected?: boolean;
 }
 
 export interface GateInput {
@@ -52,9 +54,11 @@ export function decide(input: GateInput, cfg: GateConfig): GateDecision {
   if (Math.abs(edge) >= cfg.minEdge && (edge > 0) !== (side === "yes")) {
     reasons.push(`evidence would push ${edge > 0 ? "up" : "down"} but our most likely side is ${side}`);
   }
-  if (input.prior.length >= cfg.maxPerMarket) reasons.push(`already ${input.prior.length} submission(s) on this market (max ${cfg.maxPerMarket})`);
-  if (input.prior.some((p) => p.side && p.side !== side)) reasons.push(`an earlier submission took the other side`);
-  if (input.prior.some((p) => p.factKey === input.factKey)) reasons.push(`this fact (${input.factKey}) was already sent`);
+  const live = input.prior.filter((p) => !p.rejected);
+  if (live.length >= cfg.maxPerMarket) reasons.push(`already ${live.length} submission(s) on this market (max ${cfg.maxPerMarket})`);
+  if (live.some((p) => p.side && p.side !== side)) reasons.push(`an earlier submission took the other side`);
+  const same = input.prior.find((p) => p.factKey === input.factKey);
+  if (same) reasons.push(same.rejected ? `this fact (${input.factKey}) was sent and rejected` : `this fact (${input.factKey}) was already sent`);
   if (input.hold) reasons.push(input.hold);
   // A newer forecast issue is a new factKey, but if its number barely moved it is the same evidence again.
   const lastValued = [...input.prior]
@@ -64,7 +68,7 @@ export function decide(input: GateInput, cfg: GateConfig): GateDecision {
     const moved = Math.abs(input.value - (lastValued.value as number));
     if (moved < input.minChange) reasons.push(`the headline value moved ${fmt(moved)} since the last submission (needs ${input.minChange})`);
   }
-  const last = input.prior.map((p) => Date.parse(p.at)).sort((a, b) => b - a)[0];
+  const last = live.map((p) => Date.parse(p.at)).sort((a, b) => b - a)[0];
   const minHours = cfg.minHoursBetween ?? 12;
   if (last !== undefined && (input.now.getTime() - last) / 3_600_000 < minHours) {
     reasons.push(`last submission on this market was under ${minHours}h ago`);

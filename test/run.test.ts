@@ -249,12 +249,12 @@ test("a /limits answer without the hourly fields is logged and still runs", asyn
   assert.equal(posts.length, 1);
 });
 
-test("a submission later rejected doesn't count toward the per-market limit", () => {
+test("a submission later rejected stays in the prior list, marked, so its fact is not resent", () => {
   rmSync(process.env.FIRSTHAND_RUNS_DIR!, { recursive: true, force: true });
   const base = { type: "submission" as const, market: "0xm", handler: "x", side: "yes" as const, pYes: 0.8, odds: 0.5, value: null, status: "queued", dry: false };
   log({ ...base, factKey: "a", id: "s1" });
   log({ ...base, factKey: "b", id: "s2" });
   log({ type: "result", id: "s1", market: "0xm", status: "rejected" });
   const prior = priorFromLog(readLog(), "0xm");
-  assert.deepEqual(prior.map((p) => p.factKey), ["b"]);
+  assert.deepEqual(prior.map((p) => [p.factKey, p.rejected ?? false]), [["a", true], ["b", false]]);
 });

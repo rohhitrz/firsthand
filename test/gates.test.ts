@@ -55,3 +55,16 @@ test("holds a handler-flagged finding and a repeat whose number barely moved", (
   const moved = decide({ ...base, value: 42.4, minChange: 1, prior: [earlier] }, cfg);
   assert.equal(moved.submit, true, moved.reasons.join("; "));
 });
+
+test("a rejected submission blocks its own fact and value, but not the count, side or spacing", () => {
+  const rejected = { side: "yes" as const, factKey: "k1", value: 10, at: now.toISOString(), rejected: true };
+  const again = decide({ ...base, prior: [rejected] }, cfg);
+  assert.equal(again.submit, false);
+  assert.match(again.reasons.join("; "), /sent and rejected/);
+  // A new fact: the rejected one doesn't count toward the limit, its side or the 12h spacing.
+  const fresh = decide({ ...base, factKey: "k2", prior: [rejected, { ...rejected, factKey: "k0" }] }, cfg);
+  assert.equal(fresh.submit, true, fresh.reasons.join("; "));
+  // But the same number again is still the same evidence.
+  const same = decide({ ...base, factKey: "k2", value: 10.2, minChange: 1, prior: [rejected] }, cfg);
+  assert.match(same.reasons.join("; "), /headline value moved/);
+});

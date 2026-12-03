@@ -43,7 +43,7 @@ export interface EntryState {
   remainingOnMarket: number;
   judgementPotRemainingBaseUnits?: string;
   standing?: Standing;
-  rateLimit?: { resetAt: string };
+  rateLimit?: { resetAt: string; limit?: string | null };
 }
 
 export interface Terms {
