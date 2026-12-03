@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 export interface Config {
   evidenceUrl: string;
@@ -15,6 +15,7 @@ export interface Config {
   minEdge: number;
   minConviction: number;
   maxPerMarket: number;
+  skipHandlers: string[];
 }
 
 function str(name: string): string | null {
@@ -48,12 +49,43 @@ export function delphiUrl(name: string, value: string): string {
   return value.replace(/\/+$/, "");
 }
 
+/**
+ * Plain KEY=VALUE reader for .env. Node's own loader differs across versions
+ * (some let an empty `KEY=` line swallow the next line) and never fills a
+ * variable the shell already holds, even an empty one. Here a value set in the
+ * shell still wins, but an empty one is filled from the file.
+ */
+export function parseEnv(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const raw of text.replace(/^\uFEFF/, "").split(/\r?\n|\r/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(.*)$/.exec(line);
+    if (!m) continue;
+    let v = m[2];
+    const q = v[0];
+    if ((q === '"' || q === "'" || q === "`") && v.length > 1 && v.endsWith(q)) v = v.slice(1, -1);
+    else v = v.replace(/\s+#.*$/, "");
+    out[m[1]] = v.trim();
+  }
+  return out;
+}
+
+/** Handlers that never send. Release markets go to whoever reads the page first, so they are off unless set to "none". */
+function skipList(v: string | null): string[] {
+  if (v === null) return ["releases"];
+  if (/^none$/i.test(v)) return [];
+  return v.split(/[\s,]+/).filter(Boolean);
+}
+
 let loaded = false;
 
 /** Reads .env (if present) once, then builds the config. Never prints secrets. */
 export function loadConfig(envFile = ".env"): Config {
   if (!loaded && existsSync(envFile)) {
-    process.loadEnvFile(envFile);
+    for (const [k, v] of Object.entries(parseEnv(readFileSync(envFile, "utf8")))) {
+      if (!process.env[k]?.trim()) process.env[k] = v;
+    }
     loaded = true;
   }
   const cfg: Config = {
@@ -71,6 +103,7 @@ export function loadConfig(envFile = ".env"): Config {
     minEdge: num("FIRSTHAND_MIN_EDGE", 0.12),
     minConviction: num("FIRSTHAND_MIN_CONVICTION", 0.65),
     maxPerMarket: num("FIRSTHAND_MAX_PER_MARKET", 2),
+    skipHandlers: skipList(str("FIRSTHAND_SKIP_HANDLERS")),
   };
   if (cfg.wallet && !/^0x[0-9a-fA-F]{40}$/.test(cfg.wallet)) {
     throw new Error("DELPHI_WALLET_ADDRESS must be 0x followed by 40 hex characters");
@@ -90,5 +123,6 @@ export function describeConfig(cfg: Config): Record<string, string> {
     agentId: cfg.agentId,
     writer: cfg.anthropicKey && cfg.writerModel ? cfg.writerModel : "template",
     gates: `edge>=${cfg.minEdge} conviction>=${cfg.minConviction} max/market=${cfg.maxPerMarket}`,
+    skipped: cfg.skipHandlers.length ? cfg.skipHandlers.join(",") : "none",
   };
 }

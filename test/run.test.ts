@@ -23,6 +23,7 @@ const cfg: Config = {
   minEdge: 0.12,
   minConviction: 0.65,
   maxPerMarket: 2,
+  skipHandlers: [],
 };
 
 test("dry run without keys computes and prints, sends nothing", async () => {
@@ -60,6 +61,29 @@ test("dry run without keys computes and prints, sends nothing", async () => {
   assert.ok(!calls.some((c) => c.includes("delphi.fyi/v1")), "no Delphi API calls without a key");
   const sub = readLog().find((e) => e.type === "submission");
   assert.ok(sub && sub.type === "submission" && sub.dry && sub.side === "no");
+});
+
+test("a switched-off handler is skipped before it fetches anything", async () => {
+  rmSync(process.env.FIRSTHAND_RUNS_DIR!, { recursive: true, force: true });
+  const calls: string[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    calls.push(url);
+    if (url.endsWith("markets.json")) return new Response(fixture);
+    return new Response("nope", { status: 404 });
+  }) as typeof fetch;
+  const realLog = console.log;
+  console.log = () => {};
+  try {
+    await runOnce({ ...cfg, skipHandlers: ["nws-temp"] }, { dry: true, now: new Date("2026-12-02T15:00:00Z") });
+  } finally {
+    globalThis.fetch = real;
+    console.log = realLog;
+  }
+  assert.ok(!calls.some((c) => c.includes("weather.gov")), calls.join("\n"));
+  assert.ok(!readLog().some((e) => e.type === "submission"));
+  assert.ok(readLog().some((e) => e.type === "skip" && e.reason === "handler_off"));
 });
 
 /** A live pass against a stubbed Delphi that has `left` submits left this hour. */

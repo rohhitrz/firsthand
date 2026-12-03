@@ -45,6 +45,7 @@ Add `-- --only <market address or handler>` to `start` or `dry` to work on one m
 | `DELPHI_WALLET_ADDRESS` | Sending feedback. The wallet on your Delphi profile |
 | `ANTHROPIC_API_KEY`, `FIRSTHAND_WRITER_MODEL` | Optional. Rewrites the note for clarity; any number it adds that is not in the working makes it fall back to the template |
 | `FIRSTHAND_MIN_EDGE`, `FIRSTHAND_MIN_CONVICTION`, `FIRSTHAND_MAX_PER_MARKET` | Optional gate settings (defaults 0.12, 0.65, 2) |
+| `FIRSTHAND_SKIP_HANDLERS` | Optional. Handlers that never send, comma separated. Default `releases`, since release markets go to whoever reads the page first; `none` turns them all back on |
 | `DELPHI_EVIDENCE_URL`, `DELPHI_FEEDBACK_URL` | Optional overrides. They must be https on a delphi.fyi host, since the API key is sent there |
 
 Delphi's terms are accepted by the account owner, once, on Delphi. Firsthand never accepts them.

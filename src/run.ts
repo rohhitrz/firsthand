@@ -74,6 +74,10 @@ export async function runOnce(cfg: Config, opts: RunOptions): Promise<RunResult>
     const h = findHandler(m);
     if (!h) continue;
     if (opts.only && opts.only !== m.address && opts.only !== h.handler.name) continue;
+    if (cfg.skipHandlers.includes(h.handler.name) && opts.only !== h.handler.name) {
+      log({ type: "skip", market: m.address, handler: h.handler.name, reason: "handler_off" });
+      continue;
+    }
     const why = triageReason(m, { now });
     if (why) {
       log({ type: "skip", market: m.address, handler: h.handler.name, reason: why });
