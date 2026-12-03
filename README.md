@@ -28,7 +28,7 @@ npm start                # one live pass: computes, gates and submits
 | `npm start` | One live pass over open markets |
 | `npm run dry` | Same pass, prints the would-be submissions, sends nothing |
 | `npm run watch` | A pass every 60 minutes (`-- --every 30` to change), then reads pending results |
-| `npm run markets` | Lists markets with a handler and whether they are open (`-- --all` for every market); marks markets new since the last listing and lists new open ones with no handler |
+| `npm run markets` | Lists markets with a handler and whether they are open (`-- --all` for every market); marks markets the watch has not seen yet and lists new open ones with no handler (it reads the list without saving it) |
 | `npm run check` | Terms status, account tier and limits |
 | `npm run results` | Reads the verdict and reward of every submission still waiting (`-- --minutes 30` to keep polling) |
 | `npm run report` | Submissions, acceptance and rewards per handler |
